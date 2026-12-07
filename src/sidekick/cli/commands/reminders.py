@@ -16,10 +16,15 @@ def register(parent: argparse._SubParsersAction[Any]) -> None:
 
     sub.add_parser("list", help="list active and disabled reminders").set_defaults(handler=_list)
 
-    add = sub.add_parser("add", help="add a new recurring reminder")
+    add = sub.add_parser("add", help="add a recurring (--hour/--minute) or one-off (--at) reminder")
     add.add_argument("--message", required=True)
-    add.add_argument("--hour", type=int, required=True)
-    add.add_argument("--minute", type=int, required=True)
+    add.add_argument(
+        "--at",
+        dest="run_at",
+        help="one-off: local date-time, e.g. 2026-12-11T15:00. Replaces --hour/--minute.",
+    )
+    add.add_argument("--hour", type=int)
+    add.add_argument("--minute", type=int)
     add.add_argument(
         "--day-of-week",
         dest="day_of_week",
@@ -42,12 +47,14 @@ def _list(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _add(client: ApiClient, args: argparse.Namespace) -> None:
-    body = {
-        "message": args.message,
-        "hour": args.hour,
-        "minute": args.minute,
-        "chat_id": args.chat_id,
-    }
+    body: dict[str, Any] = {"message": args.message, "chat_id": args.chat_id}
+    if args.run_at:
+        body["run_at"] = args.run_at
+    elif args.hour is None or args.minute is None:
+        raise SystemExit("error: give --hour and --minute, or --at for a one-off reminder")
+    else:
+        body["hour"] = args.hour
+        body["minute"] = args.minute
     if args.day_of_week:
         body["day_of_week"] = args.day_of_week
     data = client.post("/api/reminders", json_body=body)

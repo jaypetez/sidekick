@@ -36,13 +36,14 @@ async def create(
     agent: Any,
     *,
     message: str,
-    hour: int,
-    minute: int,
+    hour: int | None,
+    minute: int | None,
     chat_id: int = 0,
     day_of_week: str | None = None,
+    run_at: str | None = None,
 ) -> dict[str, Any]:
     result = await run_sync(
-        _add_reminder, scheduler, agent, message, hour, minute, chat_id, day_of_week
+        _add_reminder, scheduler, agent, message, hour, minute, chat_id, day_of_week, None, run_at
     )
     return dict(result)
 
@@ -57,6 +58,7 @@ async def update(
     minute: int | None = None,
     day_of_week: str | None = None,
     enabled: bool | None = None,
+    run_at: str | None = None,
 ) -> dict[str, Any]:
     result = await run_sync(
         _update_reminder,
@@ -68,6 +70,7 @@ async def update(
         minute,
         day_of_week,
         enabled,
+        run_at,
     )
     return dict(result)
 

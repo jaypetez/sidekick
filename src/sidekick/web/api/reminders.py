@@ -37,11 +37,19 @@ async def create(request: web.Request) -> web.Response:
     message = str(body.get("message", "")).strip()
     if not message:
         return error("missing_field", "message is required", status=400)
-    try:
-        hour = int(body["hour"])
-        minute = int(body["minute"])
-    except (KeyError, TypeError, ValueError):
-        return error("invalid_field", "hour and minute must be integers", status=400)
+    run_at = body.get("run_at") or None
+    if run_at is not None and not isinstance(run_at, str):
+        return error("invalid_field", "run_at must be an ISO-8601 string", status=400)
+    hour: int | None = None
+    minute: int | None = None
+    if run_at is None:
+        try:
+            hour = int(body["hour"])
+            minute = int(body["minute"])
+        except (KeyError, TypeError, ValueError):
+            return error(
+                "invalid_field", "hour and minute must be integers (or give run_at)", status=400
+            )
     day_of_week = body.get("day_of_week") or None
     chat_id = int(body.get("chat_id") or 0)
 
@@ -54,6 +62,7 @@ async def create(request: web.Request) -> web.Response:
             minute=minute,
             chat_id=chat_id,
             day_of_week=day_of_week,
+            run_at=run_at,
         )
     except ValueError as exc:
         return error("invalid_field", str(exc), status=400)
@@ -75,6 +84,7 @@ async def update(request: web.Request) -> web.Response:
     minute = body.get("minute")
     day = body.get("day_of_week")
     enabled = body.get("enabled")
+    run_at = body.get("run_at")
 
     try:
         result = await reminders_service.update(
@@ -86,6 +96,7 @@ async def update(request: web.Request) -> web.Response:
             minute=int(minute) if minute is not None else None,
             day_of_week=str(day) if day else None,
             enabled=bool(enabled) if enabled is not None else None,
+            run_at=str(run_at) if run_at else None,
         )
     except (TypeError, ValueError) as exc:
         return error("invalid_field", str(exc), status=400)

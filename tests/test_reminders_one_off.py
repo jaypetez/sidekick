@@ -1,0 +1,261 @@
+"""One-off ("date") reminders: "remind me in 2 hours", "remind me Friday at 3pm".
+
+They fire once at ``run_at``, then remove themselves from reminders.json.
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import pytest
+from apscheduler.schedulers.background import BackgroundScheduler
+from apscheduler.triggers.date import DateTrigger
+
+from sidekick import reminders
+from sidekick.agent import REMINDER_TOOL_DEFS, SidekickAgent
+
+TZ = "America/Chicago"  # tests/conftest.py sets TIMEZONE to this
+
+
+@pytest.fixture
+def scheduler():
+    sched = BackgroundScheduler(timezone="UTC")
+    sched.start(paused=True)
+    yield sched
+    sched.shutdown(wait=False)
+
+
+def _saved(path: str) -> list[dict]:
+    return json.loads(Path(path).read_text())
+
+
+def _local(delta: timedelta) -> datetime:
+    return datetime.now(ZoneInfo(TZ)) + delta
+
+
+# --- trigger building --------------------------------------------------------
+
+
+def test_naive_run_at_is_read_in_configured_timezone():
+    trigger = reminders._build_trigger({"type": "date", "run_at": "2999-01-02T15:30"}, TZ)
+    assert isinstance(trigger, DateTrigger)
+    assert trigger.run_date == datetime(2999, 1, 2, 15, 30, tzinfo=ZoneInfo(TZ))
+
+
+def test_offset_run_at_is_kept():
+    trigger = reminders._build_trigger({"type": "date", "run_at": "2999-01-02T15:30+00:00"}, TZ)
+    assert isinstance(trigger, DateTrigger)
+    assert trigger.run_date.utcoffset() == timedelta(0)
+
+
+@pytest.mark.parametrize("run_at", ["", "next friday", None, 42])
+def test_invalid_run_at_is_rejected(run_at):
+    with pytest.raises(ValueError, match="run_at"):
+        reminders._build_trigger({"type": "date", "run_at": run_at}, TZ)
+
+
+def test_past_run_at_is_rejected_unless_allowed():
+    past = {"type": "date", "run_at": _local(-timedelta(minutes=1)).isoformat()}
+    with pytest.raises(ValueError, match="in the past"):
+        reminders._build_trigger(past, TZ)
+    assert isinstance(reminders._build_trigger(past, TZ, allow_past=True), DateTrigger)
+
+
+# --- add / update ------------------------------------------------------------
+
+
+def test_add_one_off_persists_resolved_time_and_schedules_job(tmp_reminders_file, scheduler):
+    when = _local(timedelta(hours=2)).replace(second=0, microsecond=0, tzinfo=None)
+
+    r = reminders.add_reminder(
+        scheduler, MagicMock(), "move the laundry", None, None, chat_id=1, run_at=when.isoformat()
+    )
+
+    # Stored with its offset so a later TIMEZONE change can't move it.
+    stored = r["schedule"]
+    assert stored["type"] == "date"
+    assert datetime.fromisoformat(stored["run_at"]) == when.replace(tzinfo=ZoneInfo(TZ))
+    assert _saved(tmp_reminders_file) == [r]
+    job = scheduler.get_job(r["id"])
+    assert isinstance(job.trigger, DateTrigger)
+    assert job.kwargs == {"reminder_id": r["id"]}
+
+
+def test_add_past_one_off_saves_nothing(tmp_reminders_file, scheduler):
+    with pytest.raises(ValueError, match="in the past"):
+        reminders.add_reminder(
+            scheduler, MagicMock(), "too late", None, None, chat_id=1, run_at="2000-01-01T09:00"
+        )
+    assert not Path(tmp_reminders_file).exists()
+    assert scheduler.get_jobs() == []
+
+
+def test_recurring_jobs_get_no_reminder_id(tmp_reminders_file, scheduler):
+    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0, chat_id=1)
+    assert scheduler.get_job(r["id"]).kwargs == {}
+
+
+def test_update_one_off_rejects_hour_minute(tmp_reminders_file, scheduler):
+    r = reminders.add_reminder(
+        scheduler, MagicMock(), "x", None, None, 1, run_at=_local(timedelta(hours=1)).isoformat()
+    )
+    with pytest.raises(ValueError, match="run_at"):
+        reminders.update_reminder(scheduler, MagicMock(), r["id"], hour=10)
+
+
+def test_update_run_at_reschedules(tmp_reminders_file, scheduler):
+    r = reminders.add_reminder(scheduler, MagicMock(), "x", 9, 0, 1)
+    later = _local(timedelta(days=1)).replace(microsecond=0)
+
+    reminders.update_reminder(scheduler, MagicMock(), r["id"], run_at=later.isoformat())
+
+    assert _saved(tmp_reminders_file)[0]["schedule"] == {
+        "type": "date",
+        "run_at": later.isoformat(),
+    }
+    assert isinstance(scheduler.get_job(r["id"]).trigger, DateTrigger)
+
+
+def test_builtin_cannot_become_one_off(scheduler):
+    with pytest.raises(ValueError):
+        reminders.update_reminder(
+            scheduler, MagicMock(), "morning_summary", run_at="2999-01-01T09:00"
+        )
+
+
+def test_listing_shows_one_off_type(tmp_reminders_file, scheduler):
+    reminders.add_reminder(
+        scheduler, MagicMock(), "x", None, None, 1, run_at=_local(timedelta(hours=1)).isoformat()
+    )
+    assert [r["type"] for r in reminders.get_all_reminders(scheduler)] == ["once"]
+
+
+# --- firing ------------------------------------------------------------------
+
+
+def _agent() -> MagicMock:
+    agent = MagicMock()
+    agent.process_message = AsyncMock(return_value="Time to move the laundry.")
+    agent.bot = MagicMock()
+    agent.bot.send_message = AsyncMock()
+    return agent
+
+
+@pytest.mark.asyncio
+async def test_fired_one_off_removes_itself(tmp_reminders_file, monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    reminders._write_reminders_file(
+        [
+            {"id": "once", "message": "a", "schedule": {"type": "date", "run_at": "2999-01-01"}},
+            {"id": "keep", "message": "b", "schedule": {"type": "cron", "hour": 9, "minute": 0}},
+        ]
+    )
+    agent = _agent()
+
+    await reminders.send_custom_reminder(agent, "a", reminder_id="once")
+
+    agent.bot.send_message.assert_awaited_once()
+    assert [r["id"] for r in _saved(tmp_reminders_file)] == ["keep"]
+
+
+@pytest.mark.asyncio
+async def test_fired_one_off_is_removed_even_when_undeliverable(tmp_reminders_file, monkeypatch):
+    monkeypatch.delenv("REMINDER_CHAT_ID", raising=False)
+    reminders._write_reminders_file(
+        [{"id": "once", "message": "a", "schedule": {"type": "date", "run_at": "2999-01-01"}}]
+    )
+
+    await reminders.send_custom_reminder(_agent(), "a", reminder_id="once")
+
+    assert _saved(tmp_reminders_file) == []
+
+
+@pytest.mark.asyncio
+async def test_recurring_fire_keeps_entry(tmp_reminders_file, monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    entry = {"id": "keep", "message": "b", "schedule": {"type": "cron", "hour": 9, "minute": 0}}
+    reminders._write_reminders_file([entry])
+
+    await reminders.send_custom_reminder(_agent(), "b")
+
+    assert _saved(tmp_reminders_file) == [entry]
+
+
+# --- restore on startup ------------------------------------------------------
+
+
+def test_stale_one_off_is_dropped_on_load(tmp_reminders_file, scheduler):
+    stale = _local(-timedelta(hours=3)).isoformat()
+    future = _local(timedelta(hours=3)).isoformat()
+    reminders._write_reminders_file(
+        [
+            {"id": "stale", "message": "a", "schedule": {"type": "date", "run_at": stale}},
+            {"id": "future", "message": "b", "schedule": {"type": "date", "run_at": future}},
+        ]
+    )
+
+    reminders.load_custom_reminders(scheduler, MagicMock())
+
+    assert [r["id"] for r in _saved(tmp_reminders_file)] == ["future"]
+    assert [j.id for j in scheduler.get_jobs()] == ["future"]
+
+
+def test_just_missed_one_off_still_fires_on_load(tmp_reminders_file, scheduler):
+    """Within the misfire grace window (e.g. a quick restart), it's restored."""
+    recent = _local(-timedelta(seconds=30)).isoformat()
+    reminders._write_reminders_file(
+        [{"id": "recent", "message": "a", "schedule": {"type": "date", "run_at": recent}}]
+    )
+
+    reminders.load_custom_reminders(scheduler, MagicMock())
+
+    assert scheduler.get_job("recent") is not None
+    assert [r["id"] for r in _saved(tmp_reminders_file)] == ["recent"]
+
+
+# --- agent tool --------------------------------------------------------------
+
+
+def _make_agent(scheduler=None, bot=None) -> SidekickAgent:
+    with patch("sidekick.agent.build_llm_client"):
+        agent = SidekickAgent(mcp_session=MagicMock(), scheduler=scheduler, bot=bot)
+    return agent
+
+
+def test_add_reminder_schema_offers_run_at():
+    add = next(t for t in REMINDER_TOOL_DEFS if t["name"] == "add_reminder")
+    assert "run_at" in add["input_schema"]["properties"]
+    assert add["input_schema"]["required"] == ["message"]
+
+
+@patch("sidekick.agent.add_reminder")
+def test_agent_passes_run_at(mock_add):
+    mock_add.return_value = {"id": "r1"}
+    agent = _make_agent(scheduler=MagicMock(), bot=MagicMock())
+
+    agent._handle_reminder_tool("add_reminder", {"message": "m", "run_at": "2999-01-01T09:00"})
+
+    kwargs = mock_add.call_args.kwargs
+    assert kwargs["run_at"] == "2999-01-01T09:00"
+    assert kwargs["hour"] is None
+
+
+@patch("sidekick.agent.add_reminder")
+def test_agent_needs_time_or_run_at(mock_add):
+    agent = _make_agent(scheduler=MagicMock(), bot=MagicMock())
+    result = agent._handle_reminder_tool("add_reminder", {"message": "m"})
+    assert "error" in result
+    mock_add.assert_not_called()
+
+
+def test_system_prompt_states_current_time():
+    """Relative times ("in 2 hours") need the current time, not just the date."""
+    agent = _make_agent()
+    now = datetime.now(ZoneInfo(agent.timezone))
+    prompt = agent.system_prompt()
+    assert now.strftime("%A") in prompt
+    assert "the time is" in prompt

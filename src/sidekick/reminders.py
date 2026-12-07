@@ -7,6 +7,8 @@ Built-in jobs:
 
 Custom reminders can be added/removed/updated at runtime via chat
 and are persisted to reminders.json in the config dir (see paths.py).
+They are recurring (``cron`` / ``interval`` schedules) or one-off
+(``date`` schedule: fires once at ``run_at``, then removes itself).
 """
 
 import asyncio
@@ -26,6 +28,7 @@ from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
+from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from mcp import ClientSession
 from telegram import Bot
@@ -255,7 +258,7 @@ def _validate_reminder(payload: Any) -> dict[str, Any] | None:
         logger.warning("Reminder %s has invalid schedule", payload["id"])
         return None
     try:
-        _build_trigger(schedule, "UTC")
+        _build_trigger(schedule, "UTC", allow_past=True)
     except (ValueError, TypeError, KeyError) as exc:
         logger.warning("Reminder %s has invalid schedule: %s", payload["id"], exc)
         return None
@@ -273,9 +276,20 @@ def load_custom_reminders(scheduler: AsyncIOScheduler, agent: "SidekickAgent") -
         logger.exception("Custom reminders not loaded")
         return
     tz = runtime_config.timezone_name()
+    stale: set[str] = set()
     for raw in reminders:
         r = _validate_reminder(raw)
         if r is None:
+            continue
+        if _is_stale_one_off(r["schedule"]):
+            # Missed while the bot was down, past the grace window: firing it
+            # now would be wrong ("take the bins out" at noon), so drop it.
+            logger.warning(
+                "Dropping one-off reminder %s: its time (%s) passed while the bot was down",
+                r["id"],
+                r["schedule"]["run_at"],
+            )
+            stale.add(r["id"])
             continue
         if not r.get("enabled", True):
             continue
@@ -284,16 +298,66 @@ def load_custom_reminders(scheduler: AsyncIOScheduler, agent: "SidekickAgent") -
             logger.info("Restored custom reminder: %s", r["id"])
         except Exception:
             logger.exception("Failed to restore reminder %s", r.get("id"))
+    if stale:
+        _drop_reminders(stale)
 
 
-def _build_trigger(schedule: dict[str, Any], tz: str) -> CronTrigger | IntervalTrigger:
+# How late a job may still run. Also the cut-off for restoring a one-off
+# reminder whose time passed while the bot was down.
+MISFIRE_GRACE_SECONDS = 300
+
+
+def _parse_run_at(value: Any, tz: str) -> datetime:
+    """Parse an ISO-8601 ``run_at``; a value without an offset is local to ``tz``."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"run_at must be an ISO-8601 date-time string, got {value!r}")
+    try:
+        when = datetime.fromisoformat(value.strip())
+    except ValueError as exc:
+        raise ValueError(f"run_at is not a valid ISO-8601 date-time: {value!r}") from exc
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=ZoneInfo(tz))
+    return when
+
+
+def _is_stale_one_off(schedule: dict[str, Any]) -> bool:
+    """True for a ``date`` schedule more than the grace window in the past."""
+    if schedule.get("type") != "date":
+        return False
+    when = _parse_run_at(schedule.get("run_at"), runtime_config.timezone_name())
+    return when < datetime.now(when.tzinfo) - timedelta(seconds=MISFIRE_GRACE_SECONDS)
+
+
+def _drop_reminders(ids: set[str]) -> None:
+    """Remove the given reminder ids from the file (missing ids are ignored)."""
+    with _file_lock:
+        try:
+            reminders = _read_reminders_file()
+        except RemindersFileError:
+            logger.exception("Could not drop reminders %s", sorted(ids))
+            return
+        kept = [r for r in reminders if not (isinstance(r, dict) and r.get("id") in ids)]
+        if len(kept) != len(reminders):
+            _write_reminders_file(kept)
+
+
+def _build_trigger(
+    schedule: dict[str, Any], tz: str, *, allow_past: bool = False
+) -> CronTrigger | IntervalTrigger | DateTrigger:
     """Build (and thereby validate) the trigger for a schedule dict.
 
     Raises ``ValueError`` for anything out of range — hour 0-23, minute
-    0-59, a day_of_week APScheduler can't parse, interval < 1 minute — so
-    callers can validate *before* touching the file or the scheduler.
+    0-59, a day_of_week APScheduler can't parse, interval < 1 minute, a
+    one-off ``run_at`` that is unparseable or (unless ``allow_past``) already
+    past — so callers can validate *before* touching the file or the
+    scheduler.
     """
     stype = schedule.get("type")
+    if stype == "date":
+        when = _parse_run_at(schedule.get("run_at"), tz)
+        if not allow_past and when <= datetime.now(when.tzinfo):
+            raise ValueError(f"run_at {when.isoformat()} is in the past")
+        return DateTrigger(run_date=when)
     if stype == "cron":
         hour, minute = schedule.get("hour"), schedule.get("minute")
         if not isinstance(hour, int) or isinstance(hour, bool) or not 0 <= hour <= 23:
@@ -321,14 +385,19 @@ def _register_job(
     tz: str,
 ) -> None:
     """Register (or replace) a single custom reminder as an APScheduler job."""
+    schedule = reminder["schedule"]
+    one_off = schedule.get("type") == "date"
     scheduler.add_job(
         send_custom_reminder,
-        _build_trigger(reminder["schedule"], tz),
+        # A restored one-off may be up to the grace window late: let it fire.
+        _build_trigger(schedule, tz, allow_past=one_off),
         args=[agent, reminder["message"]],
+        # A one-off removes its own entry from the file once it has fired.
+        kwargs={"reminder_id": reminder["id"]} if one_off else {},
         id=reminder["id"],
         name=reminder.get("message", "Custom reminder"),
         replace_existing=True,
-        misfire_grace_time=300,
+        misfire_grace_time=MISFIRE_GRACE_SECONDS,
     )
 
 
@@ -339,14 +408,29 @@ def _register_job(
 _REMINDER_CHAT_ID: str = "__sidekick_reminder__"
 
 
-async def send_custom_reminder(agent: "SidekickAgent", message: str) -> None:
+async def send_custom_reminder(
+    agent: "SidekickAgent", message: str, reminder_id: str | None = None
+) -> None:
     """Process a reminder through the agent so Claude can call tools.
 
     The message is sent to Claude as if a user said it, so Claude can call
     tools (e.g. list_events) and return a real answer. The response is sent
     to REMINDER_CHAT_ID. Falls back to sending the raw message if agent
     processing fails.
+
+    ``reminder_id`` is passed only for one-off reminders: their entry is
+    removed from the file after this run, whether or not delivery worked
+    (APScheduler has already dropped the job itself).
     """
+    try:
+        await _deliver_custom_reminder(agent, message)
+    finally:
+        if reminder_id is not None:
+            _drop_reminders({reminder_id})
+            logger.info("One-off reminder %s fired and was removed", reminder_id)
+
+
+async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None:
     chat_id_str = os.getenv("REMINDER_CHAT_ID")
     if not chat_id_str:
         logger.warning("REMINDER_CHAT_ID not set — skipping custom reminder: %s", message)
@@ -379,13 +463,19 @@ def add_reminder(
     scheduler: AsyncIOScheduler,
     agent: "SidekickAgent",
     message: str,
-    hour: int,
-    minute: int,
+    hour: int | None,
+    minute: int | None,
     chat_id: int,
     day_of_week: str | None = None,
     interval_minutes: int | None = None,
+    run_at: str | None = None,
 ) -> dict[str, Any]:
     """Add a new custom reminder. Returns the reminder dict.
+
+    With ``run_at`` (ISO-8601; no offset means the configured timezone) the
+    reminder is one-off and ``hour``/``minute`` are ignored. Otherwise it
+    recurs: every ``interval_minutes``, or daily / on ``day_of_week`` at
+    ``hour:minute``.
 
     Raises ``ValueError`` (before anything is saved) for an invalid schedule.
     """
@@ -396,7 +486,11 @@ def add_reminder(
     tz = runtime_config.timezone_name()
 
     schedule: dict[str, Any]
-    if interval_minutes:
+    if run_at:
+        # Store the resolved, offset-aware time so a later TIMEZONE change
+        # can't move a reminder that was set for a specific moment.
+        schedule = {"type": "date", "run_at": _parse_run_at(run_at, tz).isoformat()}
+    elif interval_minutes:
         schedule = {"type": "interval", "interval_minutes": interval_minutes}
     else:
         schedule = {"type": "cron", "hour": hour, "minute": minute}
@@ -411,8 +505,9 @@ def add_reminder(
         "enabled": True,
     }
 
+    _build_trigger(schedule, tz)  # validates (and rejects a past run_at) first
     with _file_lock:
-        _register_job(scheduler, agent, reminder, tz)  # validates first
+        _register_job(scheduler, agent, reminder, tz)
         try:
             reminders = _read_reminders_file()
             reminders.append(reminder)
@@ -472,8 +567,12 @@ def update_reminder(
     minute: int | None = None,
     day_of_week: str | None = None,
     enabled: bool | None = None,
+    run_at: str | None = None,
 ) -> dict[str, Any]:
     """Update an existing reminder (built-in or custom).
+
+    ``run_at`` reschedules a custom reminder as one-off at that time.
+    ``hour``/``minute``/``day_of_week`` don't apply to a one-off reminder.
 
     Returns ``{"status": ...}`` or ``{"error": ...}`` when the id is unknown.
     Raises ``ValueError`` for an invalid new schedule — validated *before*
@@ -483,6 +582,8 @@ def update_reminder(
     tz = runtime_config.timezone_name()
 
     if reminder_id in BUILTIN_IDS:
+        if run_at is not None:
+            raise ValueError("Built-in reminders can't be made one-off")
         return _update_builtin(scheduler, reminder_id, hour, minute, enabled, tz)
 
     with _file_lock:
@@ -501,7 +602,19 @@ def update_reminder(
         updated = copy.deepcopy(reminders[index])
         if message is not None:
             updated["message"] = message
+        if run_at is not None:
+            updated["schedule"] = {
+                "type": "date",
+                "run_at": _parse_run_at(run_at, tz).isoformat(),
+            }
         schedule = updated.setdefault("schedule", {})
+        if schedule.get("type") == "date" and (
+            hour is not None or minute is not None or day_of_week is not None
+        ):
+            raise ValueError(
+                "This is a one-off reminder: change its time with run_at, "
+                "not hour/minute/day_of_week"
+            )
         if hour is not None:
             schedule["hour"] = hour
         if minute is not None:
@@ -568,6 +681,8 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
         elif isinstance(job.trigger, IntervalTrigger):
             info["type"] = "interval"
             info["interval_seconds"] = int(job.trigger.interval.total_seconds())
+        elif isinstance(job.trigger, DateTrigger):
+            info["type"] = "once"
         result.append(info)
 
     # Also include disabled custom reminders from the file
@@ -586,7 +701,7 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
                     "name": r.get("message", ""),
                     "next_run": None,
                     "paused": True,
-                    "type": r["schedule"]["type"],
+                    "type": "once" if r["schedule"]["type"] == "date" else r["schedule"]["type"],
                 }
             )
 
