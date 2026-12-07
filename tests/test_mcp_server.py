@@ -29,6 +29,7 @@ def test_dispatch_all_tools_registered():
         "create_event",
         "update_event",
         "delete_event",
+        "find_free_time",
         "list_task_lists",
         "list_tasks",
         "add_tasks",
@@ -45,3 +46,14 @@ def test_dispatch_all_tools_registered():
     for tool_name in expected_tools:
         result = server._dispatch(tool_name, {"test": True})
         assert result != {"error": f"Unknown tool: {tool_name}"}, f"{tool_name} not registered"
+
+
+def test_find_free_time_delegates_to_calendar():
+    server = _make_server()
+    server._calendar = MagicMock()
+    server._calendar.find_free_time.return_value = {"free": []}
+
+    result = server._dispatch("find_free_time", {"start_date": "2030-12-12"})
+
+    server._calendar.find_free_time.assert_called_once_with({"start_date": "2030-12-12"})
+    assert result == {"free": []}

@@ -45,7 +45,7 @@ One asyncio event loop in the main process runs the chat surfaces, the scheduler
 
 - **Telegram** (`bot.py`) — python-telegram-bot v22 `Application`, inline in `bot.py` (not yet behind the `ChatPlatform` ABC). Entry point `sidekick.bot:main`; without a token, `main()` runs `_run_web_only()` instead.
 - **Slack** (`platforms/slack.py`) — slack-bolt async + socket mode, started only when **both** `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are set (`util.slack_configured()`).
-- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 12 tools (4 calendar, 8 task) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`.
+- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 13 tools (5 calendar, 8 task) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`.
 - **Web app** (`web/`) — aiohttp, default `127.0.0.1:8080`. Shares the live scheduler, agent and MCP session by reference via `bot_data`, but builds **its own** `SQLiteTaskStore` and `ChronaryProvider` (don't reach into the subprocess's state).
 
 ### Startup (`bot.py::_bootstrap_services`)

@@ -17,7 +17,7 @@ Known feature gaps vs Google Calendar:
 """
 
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -29,6 +29,15 @@ from .base import CalendarProvider
 DEFAULT_MAX_EVENTS = 100
 MAX_EVENTS = 250
 PAGE_SIZE = 100
+
+# find_free_time: defaults, and bounds that keep one call (and its answer)
+# small. The search window defaults to waking hours: "when am I free?"
+# never means 3 AM.
+DEFAULT_FREE_MINUTES = 30
+DEFAULT_EARLIEST_HOUR = 8
+DEFAULT_LATEST_HOUR = 20
+MAX_FREE_DAYS = 14
+MAX_FREE_WINDOWS = 50
 
 
 def _to_utc_z(dt: datetime) -> str:
@@ -182,6 +191,66 @@ class ChronaryProvider(CalendarProvider):
         self.client.events.delete(calendar_id=self.calendar_id, event_id=event_id)
         return {"status": "deleted", "event_id": event_id}
 
+    def find_free_time(self, args: dict[str, Any]) -> dict[str, Any]:
+        """Free windows of at least ``duration_minutes`` between two dates.
+
+        Asks Chronary's calendar availability endpoint at its finest slot
+        size (15 min), merges the touching slots back into continuous free
+        windows, clips them to ``earliest_hour``-``latest_hour`` local time
+        each day and to "not in the past", then keeps the ones long enough.
+        Merging ourselves (rather than asking for ``slot_duration=1h``)
+        means any length works, not just Chronary's 15m..2h sizes.
+        """
+        tz = ZoneInfo(self.timezone)
+        start_day = datetime.strptime(args["start_date"], "%Y-%m-%d").date()
+        end_day = datetime.strptime(args.get("end_date") or args["start_date"], "%Y-%m-%d").date()
+        if end_day < start_day:
+            raise ValueError("end_date is before start_date")
+        if (end_day - start_day).days >= MAX_FREE_DAYS:
+            raise ValueError(f"search at most {MAX_FREE_DAYS} days at a time")
+        duration = int(args.get("duration_minutes") or DEFAULT_FREE_MINUTES)
+        if duration < 1:
+            raise ValueError("duration_minutes must be positive")
+        earliest = _hour_arg(args, "earliest_hour", DEFAULT_EARLIEST_HOUR)
+        latest = _hour_arg(args, "latest_hour", DEFAULT_LATEST_HOUR)
+        if latest <= earliest:
+            raise ValueError("latest_hour must be after earliest_hour")
+
+        range_start = datetime.combine(start_day, datetime.min.time(), tz)
+        range_end = datetime.combine(end_day + timedelta(days=1), datetime.min.time(), tz)
+        result = self.client.availability.get_calendar(
+            self.calendar_id,
+            start=_to_utc_z(range_start),
+            end=_to_utc_z(range_end),
+            slot_duration="15m",
+        )
+        slots = sorted(
+            (_parse_instant(_attr(s, "start")), _parse_instant(_attr(s, "end")))
+            for s in (_attr(result, "slots") or [])
+        )
+
+        not_before = max(range_start, _now(tz))
+        windows: list[dict[str, Any]] = []
+        for free_start, free_end in _merge(slots):
+            for start, end in _clip_to_hours(free_start, free_end, tz, earliest, latest):
+                start = max(start, not_before)
+                if end - start < timedelta(minutes=duration):
+                    continue
+                windows.append(
+                    {
+                        "start": start.astimezone(tz).isoformat(timespec="minutes"),
+                        "end": end.astimezone(tz).isoformat(timespec="minutes"),
+                        "minutes": int((end - start).total_seconds() // 60),
+                    }
+                )
+        return {
+            "timezone": self.timezone,
+            "duration_minutes": duration,
+            "hours": f"{earliest:02d}:00-{latest:02d}:00",
+            "free": windows[:MAX_FREE_WINDOWS],
+            "truncated": len(windows) > MAX_FREE_WINDOWS,
+        }
+
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
     """SDK responses may be Pydantic models or plain dicts; tolerate both."""
@@ -253,6 +322,53 @@ def _event_to_dict(event: Any, tz_name: str) -> dict[str, Any]:
         "all_day": all_day,
         "recurring_event_id": _attr(event, "recurring_event_id"),
     }
+
+
+def _now(tz: ZoneInfo) -> datetime:
+    """Seam for tests: the current time in ``tz``."""
+    return datetime.now(tz)
+
+
+def _hour_arg(args: dict[str, Any], name: str, default: int) -> int:
+    value = args.get(name)
+    hour = default if value is None else int(value)
+    if not 0 <= hour <= 24:
+        raise ValueError(f"{name} must be 0-24, got {hour}")
+    return hour
+
+
+def _parse_instant(value: Any) -> datetime:
+    """A Chronary slot boundary (string or datetime) as an aware datetime."""
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+
+
+def _merge(slots: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
+    """Join sorted slots that touch or overlap into continuous windows."""
+    merged: list[tuple[datetime, datetime]] = []
+    for start, end in slots:
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _clip_to_hours(
+    start: datetime, end: datetime, tz: ZoneInfo, earliest: int, latest: int
+) -> list[tuple[datetime, datetime]]:
+    """Split a free window by local day and keep only ``earliest``-``latest`` each day."""
+    pieces: list[tuple[datetime, datetime]] = []
+    day = start.astimezone(tz).date()
+    last_day = end.astimezone(tz).date()
+    while day <= last_day:
+        day_open = datetime.combine(day, datetime.min.time(), tz) + timedelta(hours=earliest)
+        day_close = datetime.combine(day, datetime.min.time(), tz) + timedelta(hours=latest)
+        lo, hi = max(start, day_open), min(end, day_close)
+        if lo < hi:
+            pieces.append((lo, hi))
+        day += timedelta(days=1)
+    return pieces
 
 
 def _build_client(api_key: str | None) -> Any:

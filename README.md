@@ -111,6 +111,7 @@ Behind the scenes Claude (or your local model) calls tools that read and write C
 | Capability | How to ask | Backend |
 |---|---|---|
 | **Calendar**: list, add, move, delete events | *"add soccer practice tomorrow 4:30pm"* | [Chronary.ai](https://chronary.ai) |
+| **Free-time finder**: open windows of a given length, within the hours you choose | *"when am I free Thursday afternoon for an hour?"* | [Chronary.ai](https://chronary.ai) availability |
 | **Task lists & groceries**: unlimited named lists, partial-title matching | *"add chicken to the grocery list"* / *"got the eggs"* | Local SQLite at `$SIDEKICK_CONFIG_DIR/sidekick.db` |
 | **Scheduled reminders**: recurring, cron-style, persisted across restarts | *"remind me every Sunday 5pm to prep lunches"* | APScheduler + `reminders.json` |
 | **Morning summary**: daily briefing of the day's events | time set in `.env`, the Settings page, or by chat | Chronary + scheduler |

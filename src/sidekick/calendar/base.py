@@ -1,7 +1,7 @@
 """Calendar provider abstraction.
 
 The method surface mirrors the MCP tool surface exposed to Claude
-(list_events, create_event, update_event, delete_event). Step 3 will
+(list_events, create_event, update_event, delete_event, find_free_time). Step 3 will
 delete the Google implementation and ship ChronaryProvider as the
 only concrete impl.
 
@@ -25,3 +25,6 @@ class CalendarProvider(ABC):
 
     @abstractmethod
     def delete_event(self, args: dict[str, Any]) -> dict[str, Any]: ...
+
+    @abstractmethod
+    def find_free_time(self, args: dict[str, Any]) -> dict[str, Any]: ...
