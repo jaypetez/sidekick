@@ -41,7 +41,9 @@ async def test_create_reminder_validates_time(client):
 async def test_create_reminder_happy_path(client, monkeypatch):
     captured: dict = {}
 
-    def fake_add(scheduler, agent, message, hour, minute, chat_id, day_of_week):
+    def fake_add(
+        scheduler, agent, message, hour, minute, chat_id, day_of_week, interval=None, run_at=None
+    ):
         captured["message"] = message
         captured["hour"] = hour
         captured["minute"] = minute

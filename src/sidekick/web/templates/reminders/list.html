@@ -41,8 +41,10 @@
   <form method="post" action="/reminders">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="field"><label>Message</label><input name="message" required></div>
-    <div class="field"><label>Hour (0–23)</label><input name="hour" type="number" min="0" max="23" required></div>
-    <div class="field"><label>Minute (0–59)</label><input name="minute" type="number" min="0" max="59" required></div>
+    <div class="field"><label>One-off at (optional — fires once, then deletes itself)</label><input name="run_at" type="datetime-local"></div>
+    <p class="hint">Leave "One-off at" empty for a recurring reminder:</p>
+    <div class="field"><label>Hour (0–23)</label><input name="hour" type="number" min="0" max="23"></div>
+    <div class="field"><label>Minute (0–59)</label><input name="minute" type="number" min="0" max="59"></div>
     <div class="field"><label>Day of week (optional, e.g. <code>mon,wed,fri</code>)</label><input name="day_of_week"></div>
     <div class="field"><label>Chat ID (defaults to REMINDER_CHAT_ID)</label><input name="chat_id"></div>
     <button type="submit">Add reminder</button>

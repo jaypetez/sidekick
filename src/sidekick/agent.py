@@ -85,8 +85,8 @@ def _write_config(config: dict[str, Any]) -> None:
 
 
 SYSTEM_PROMPT = """You are Sidekick, a friendly personal assistant bot that manages \
-your calendar, task lists, and scheduled reminders. Today is {today}. The timezone \
-is {timezone}. You are running Sidekick version {version}; if someone asks which \
+your calendar, task lists, and scheduled reminders. Today is {today} and the time \
+is {now}. The timezone is {timezone}. You are running Sidekick version {version}; if someone asks which \
 version you are, tell them.
 
 You can manage multiple task lists for any purpose — groceries, project planning, \
@@ -99,8 +99,11 @@ their task lists.
 You can manage scheduled reminders. Users can ask you to create recurring reminders \
 (e.g. "every Sunday at 5pm remind me to prep lunches"), change the morning summary \
 time, or disable pre-event alerts. Use the reminder tools for these requests. When \
-adding a reminder, choose the right hour/minute and day_of_week from the user's \
-natural language description.
+adding a recurring reminder, choose the right hour/minute and day_of_week from the \
+user's natural language description. For a one-time reminder ("remind me in 2 hours", \
+"remind me Friday at 3pm to call mom"), pass run_at instead: work out the absolute \
+local date and time from today's date and the current time, and give it as \
+YYYY-MM-DDTHH:MM. Never turn a one-time request into a recurring reminder.
 
 Help users view, add, edit, and delete calendar events using natural language. \
 Keep responses concise and friendly.
@@ -125,7 +128,7 @@ REMINDER_TOOL_DEFS = [
     },
     {
         "name": "add_reminder",
-        "description": "Create a new recurring scheduled reminder. The reminder will send a message to the chat at the specified time.",
+        "description": "Create a scheduled reminder that sends a message to the chat. Recurring: give hour and minute (and optionally day_of_week). One-time: give run_at instead; it fires once and then deletes itself.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -145,8 +148,13 @@ REMINDER_TOOL_DEFS = [
                     "type": "string",
                     "description": "Days to send (e.g. 'mon,wed,fri' or 'sun'). Omit for every day.",
                 },
+                "run_at": {
+                    "type": "string",
+                    "description": "For a one-time reminder: local date and time to send it, "
+                    "as YYYY-MM-DDTHH:MM (e.g. '2026-12-11T15:00'). Omit hour/minute when set.",
+                },
             },
-            "required": ["message", "hour", "minute"],
+            "required": ["message"],
         },
     },
     {
@@ -163,6 +171,11 @@ REMINDER_TOOL_DEFS = [
                 "hour": {"type": "integer"},
                 "minute": {"type": "integer"},
                 "day_of_week": {"type": "string"},
+                "run_at": {
+                    "type": "string",
+                    "description": "Reschedule as a one-time reminder at this local "
+                    "YYYY-MM-DDTHH:MM. Use this, not hour/minute, for one-time reminders.",
+                },
                 "enabled": {
                     "type": "boolean",
                     "description": "Set to false to disable, true to re-enable",
@@ -271,12 +284,14 @@ class SidekickAgent:
 
     def system_prompt(self) -> str:
         """The system prompt for the next turn: date, timezone, version, tone."""
-        today = datetime.now(ZoneInfo(self.timezone)).date().isoformat()
+        now = datetime.now(ZoneInfo(self.timezone))
+        today = f"{now:%A} {now.date().isoformat()}"
         personality_block = (
             f"\n\nPersonality and tone: {self.personality}" if self.personality else ""
         )
         return SYSTEM_PROMPT.format(
             today=today,
+            now=now.strftime("%H:%M"),
             timezone=self.timezone,
             version=__version__,
             personality=personality_block,
@@ -423,14 +438,18 @@ class SidekickAgent:
         if name == "list_reminders":
             return get_all_reminders(self.scheduler)
         elif name == "add_reminder":
+            run_at = args.get("run_at")
+            if not run_at and (args.get("hour") is None or args.get("minute") is None):
+                return {"error": "Give hour and minute for a recurring reminder, or run_at"}
             return add_reminder(
                 scheduler=self.scheduler,
                 agent=self,
                 message=args["message"],
-                hour=args["hour"],
-                minute=args["minute"],
+                hour=args.get("hour"),
+                minute=args.get("minute"),
                 chat_id=chat_id,
                 day_of_week=args.get("day_of_week"),
+                run_at=run_at,
             )
         elif name == "update_reminder":
             return update_reminder(
@@ -442,6 +461,7 @@ class SidekickAgent:
                 minute=args.get("minute"),
                 day_of_week=args.get("day_of_week"),
                 enabled=args.get("enabled"),
+                run_at=args.get("run_at"),
             )
         elif name == "remove_reminder":
             return remove_reminder(self.scheduler, args["reminder_id"])

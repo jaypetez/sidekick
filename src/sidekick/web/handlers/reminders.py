@@ -44,11 +44,17 @@ async def create(request: web.Request) -> web.Response:
     message = str(form.get("message", "")).strip()
     if not message:
         raise web.HTTPBadRequest(reason="message is required")
-    try:
-        hour = int(str(form.get("hour", "")))
-        minute = int(str(form.get("minute", "")))
-    except ValueError as exc:
-        raise web.HTTPBadRequest(reason="hour and minute must be integers") from exc
+    run_at = str(form.get("run_at", "")).strip() or None
+    hour: int | None = None
+    minute: int | None = None
+    if run_at is None:
+        try:
+            hour = int(str(form.get("hour", "")))
+            minute = int(str(form.get("minute", "")))
+        except ValueError as exc:
+            raise web.HTTPBadRequest(
+                reason="hour and minute must be integers (or set a one-off time)"
+            ) from exc
 
     day_of_week_raw = str(form.get("day_of_week", "")).strip()
     day_of_week = day_of_week_raw or None
@@ -65,6 +71,8 @@ async def create(request: web.Request) -> web.Response:
             minute,
             chat_id,
             day_of_week,
+            None,
+            run_at,
         )
     except ValueError as exc:
         raise web.HTTPBadRequest(reason=str(exc)) from exc
