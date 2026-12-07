@@ -1,7 +1,10 @@
 """Build Chronary-style signed webhook deliveries for tests.
 
-Mirrors chronary.webhook._compute_signature: ``sha256=`` + hex HMAC-SHA256
-of ``f"{timestamp}." + body`` keyed with the raw secret string.
+Mirrors Chronary's v2 scheme (chronary.webhook._v2_message): ``sha256=`` +
+hex HMAC-SHA256, keyed with the raw secret string, over these fields joined by
+newlines: ``v2``, timestamp, delivery id, event type, ``1``/``0`` test flag,
+replay-of id (empty), then the raw body. The deprecated v1 ``X-Signature``
+(over ``{timestamp}.{body}``) is sent too, as Chronary does; the SDK ignores it.
 """
 
 from __future__ import annotations
@@ -34,21 +37,23 @@ def signed(
     *,
     secret: str = SECRET,
     event_type: str = "event.reminder",
-    delivery_id: str | None = "whd_1",
+    delivery_id: str = "whd_1",
     timestamp: int | None = None,
     test: bool = False,
 ) -> tuple[bytes, dict[str, str]]:
     body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
     ts = str(int(time.time()) if timestamp is None else timestamp)
-    digest = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
+    v2_message = "\n".join(["v2", ts, delivery_id, event_type, "1" if test else "0", "", ""])
+    v2 = hmac.new(secret.encode(), v2_message.encode() + body, hashlib.sha256).hexdigest()
+    v1 = hmac.new(secret.encode(), f"{ts}.".encode() + body, hashlib.sha256).hexdigest()
     headers = {
         "Content-Type": "application/json",
         "X-Timestamp": ts,
-        "X-Signature": f"sha256={digest}",
+        "X-Signature-V2": f"sha256={v2}",
+        "X-Signature": f"sha256={v1}",
         "X-Chronary-Event-Type": event_type,
+        "X-Delivery-Id": delivery_id,
     }
-    if delivery_id is not None:
-        headers["X-Delivery-Id"] = delivery_id
     if test:
         headers["X-Chronary-Test"] = "1"
     return body, headers
