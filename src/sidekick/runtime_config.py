@@ -47,6 +47,7 @@ EDITABLE_KEYS: Final[frozenset[str]] = frozenset(
         "MORNING_REMINDER_TIME",
         "PRE_EVENT_REMINDER_MINUTES",
         "PRE_EVENT_SOURCE",
+        "SIDEKICK_MEMORY_ENABLED",
     }
 )
 
@@ -193,6 +194,8 @@ def validate(key: str, value: str) -> None:
         raise ConfigError("LLM_PROVIDER must be 'anthropic' or 'ollama'")
     elif key == "PRE_EVENT_SOURCE" and value.lower() not in PRE_EVENT_SOURCES:
         raise ConfigError("PRE_EVENT_SOURCE must be 'poll' or 'webhook'")
+    elif key == "SIDEKICK_MEMORY_ENABLED" and value.lower() not in {"true", "false"}:
+        raise ConfigError("SIDEKICK_MEMORY_ENABLED must be 'true' or 'false'")
 
 
 def set_value(key: str, value: str, *, persist: bool = True) -> None:

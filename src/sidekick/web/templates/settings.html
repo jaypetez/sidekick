@@ -97,6 +97,15 @@
     </select>
     <p class="hint">Webhooks need a public HTTPS URL for this dashboard and a registered webhook (<code>sidekick-webhook register</code>). Switching applies immediately.</p>
   </div>
+  <div class="field">
+    <label for="memory-enabled">Long-term memory</label>
+    <select id="memory-enabled" name="SIDEKICK_MEMORY_ENABLED">
+      <option value="">Default (on)</option>
+      <option value="true">On — remember facts and preferences across chats</option>
+      <option value="false">Off — don't save or use memories</option>
+    </select>
+    <p class="hint">Turning it off keeps saved memories (see <a href="/memory">Memory</a>) but stops using or adding them. Applies immediately.</p>
+  </div>
 
   <div class="settings-actions">
     <button type="submit">Save changes</button>

@@ -16,6 +16,7 @@ from aiohttp import web
 from . import calendar as calendar_routes
 from . import chat as chat_routes
 from . import health as health_routes
+from . import memory as memory_routes
 from . import reminders as reminders_routes
 from . import settings as settings_routes
 from . import system as system_routes
@@ -111,6 +112,10 @@ def make_api_app() -> web.Application:
     api.router.add_get("/chat", chat_routes.history, name="api.chat.history")
     api.router.add_post("/chat", chat_routes.send, name="api.chat.send")
     api.router.add_post("/chat/reset", chat_routes.reset, name="api.chat.reset")
+
+    api.router.add_get("/memories", memory_routes.index, name="api.memories.index")
+    api.router.add_post("/memories", memory_routes.create, name="api.memories.create")
+    api.router.add_delete("/memories/{id}", memory_routes.delete, name="api.memories.delete")
 
     api.router.add_get("/settings", settings_routes.index, name="api.settings.index")
     api.router.add_patch("/settings", settings_routes.update, name="api.settings.update")
