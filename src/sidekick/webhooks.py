@@ -10,9 +10,11 @@ Wire format (docs.chronary.ai/api-reference/webhooks):
   ``event_id, calendar_id, title, start_time, end_time, reminder_minutes``
   and ``occurrence_start`` for recurring instances.
 * Headers: ``X-Chronary-Event-Type``, ``X-Delivery-Id`` (stable across
-  retries — the idempotency key), ``X-Timestamp`` + ``X-Signature``
-  (HMAC-SHA256 over ``{timestamp}.{body}``), ``X-Chronary-Test: 1`` on
-  test sends.
+  retries — the idempotency key), ``X-Timestamp``, ``X-Chronary-Test: 1`` on
+  test sends, and ``X-Signature-V2`` (HMAC-SHA256 over the timestamp,
+  delivery id, event type, test flag, replay id and body). The SDK
+  (chronary >= 0.14) verifies only v2; the deprecated v1 ``X-Signature``,
+  which covered just ``{timestamp}.{body}``, is ignored.
 * Success is any 2xx within 10 s; anything else is retried with backoff.
 * Subscriptions are org-wide, so deliveries for *other* calendars arrive
   too and must be ignored.
@@ -107,9 +109,8 @@ def parse_reminder(
 
     verify_signature(payload, headers, secret=secret, tolerance=SIGNATURE_TOLERANCE_SECONDS)
 
-    # The event-type header is *not* covered by the signature; only the body
-    # is. That's fine: a forged type can only make us ignore a delivery, and
-    # the body still has to parse as a reminder below.
+    # The v2 signature covers the event type, delivery id and test flag, so
+    # these headers are as trustworthy as the body from here on.
     if _header(headers, "X-Chronary-Event-Type") != REMINDER_EVENT_TYPE:
         return None
 
@@ -134,11 +135,8 @@ def parse_reminder(
     )
     occurrence = data.get("occurrence_start")
 
-    delivery_id = _header(headers, "X-Delivery-Id") or (
-        # Older deliveries without the header: derive a key that is stable
-        # across retries but distinct per reminder offset.
-        f"{event_id}:{occurrence or start_time.isoformat()}:{reminder_minutes}"
-    )
+    # Present and signed: verify_signature rejects a delivery without it.
+    delivery_id = _header(headers, "X-Delivery-Id") or ""
     title = data.get("title")
     return ReminderNotice(
         delivery_id=delivery_id,

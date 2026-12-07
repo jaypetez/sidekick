@@ -50,7 +50,23 @@ def test_stale_timestamp_rejected():
 
 def test_missing_signature_rejected():
     body, headers = signed(reminder_payload())
-    del headers["X-Signature"]
+    del headers["X-Signature-V2"]
+    with pytest.raises(SignatureVerificationError):
+        _parse(body, headers)
+
+
+def test_v1_only_delivery_is_rejected():
+    """v1 doesn't cover the delivery id or event type; never fall back to it."""
+    body, headers = signed(reminder_payload())
+    del headers["X-Signature-V2"]
+    assert "X-Signature" in headers
+    with pytest.raises(SignatureVerificationError):
+        _parse(body, headers)
+
+
+def test_forged_event_type_breaks_signature():
+    body, headers = signed(reminder_payload(), event_type="event.created")
+    headers["X-Chronary-Event-Type"] = "event.reminder"
     with pytest.raises(SignatureVerificationError):
         _parse(body, headers)
 
@@ -82,12 +98,17 @@ def test_signed_but_unusable_payloads_raise(body):
         _parse(*signed(body))
 
 
-def test_missing_delivery_id_derives_stable_per_offset_key():
-    a = _parse(*signed(reminder_payload(reminder_minutes=10), delivery_id=None))
-    b = _parse(*signed(reminder_payload(reminder_minutes=10), delivery_id=None))
-    c = _parse(*signed(reminder_payload(reminder_minutes=1440), delivery_id=None))
-    assert a and b and c
-    assert a.delivery_id == b.delivery_id != c.delivery_id
+def test_missing_delivery_id_rejected():
+    """The v2 signature covers X-Delivery-Id, so a delivery without it is invalid."""
+    body, headers = signed(reminder_payload())
+    del headers["X-Delivery-Id"]
+    with pytest.raises(SignatureVerificationError):
+        _parse(body, headers)
+
+
+def test_delivery_id_comes_from_header():
+    notice = _parse(*signed(reminder_payload(), delivery_id="whd_42"))
+    assert notice is not None and notice.delivery_id == "whd_42"
 
 
 def test_test_header_flagged():
@@ -179,8 +200,10 @@ def test_delivery_log_prunes_old_ids(monkeypatch):
 
 def test_helper_signature_matches_sdk_signer():
     """Guard against the test helper drifting from Chronary's real scheme."""
-    from chronary.webhook import _compute_signature
+    from chronary.webhook import _compute_signature, _v2_message
 
-    body, headers = signed(reminder_payload())
-    expected = _compute_signature(SECRET, headers["X-Timestamp"], body)
-    assert headers["X-Signature"] == expected
+    body, headers = signed(reminder_payload(), test=True)
+    message = _v2_message(
+        headers["X-Timestamp"], headers["X-Delivery-Id"], "event.reminder", True, None, body
+    )
+    assert headers["X-Signature-V2"] == _compute_signature(SECRET, message)
