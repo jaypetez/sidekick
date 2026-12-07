@@ -45,7 +45,7 @@ One asyncio event loop in the main process runs the chat surfaces, the scheduler
 
 - **Telegram** (`bot.py`) — python-telegram-bot v22 `Application`, inline in `bot.py` (not yet behind the `ChatPlatform` ABC). Entry point `sidekick.bot:main`; without a token, `main()` runs `_run_web_only()` instead.
 - **Slack** (`platforms/slack.py`) — slack-bolt async + socket mode, started only when **both** `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are set (`util.slack_configured()`).
-- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 13 tools (5 calendar, 8 task) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`.
+- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 16 tools (5 calendar, 8 task, 3 memory) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`.
 - **Web app** (`web/`) — aiohttp, default `127.0.0.1:8080`. Shares the live scheduler, agent and MCP session by reference via `bot_data`, but builds **its own** `SQLiteTaskStore` and `ChronaryProvider` (don't reach into the subprocess's state).
 
 ### Startup (`bot.py::_bootstrap_services`)
@@ -116,6 +116,12 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 - `telegram_format.py` — MarkdownV2 escaping with a plaintext fallback.
 - `util.py` — `run_sync`, `watch_task` (logs crashes of background tasks), `slack_configured`, `is_loopback_host`.
 - `init_cli.py` — `sidekick-init`; `webhook_cli.py` — `sidekick-webhook`.
+
+### Long-term memory (`storage/sqlite_memory.py`)
+
+- `SQLiteMemoryStore`: a `memories` table in the same SQLite file as tasks (`paths.db_path()`). Plain-text facts, newest first, capped by `SIDEKICK_MEMORY_MAX` (refuses when full, never evicts), duplicates ignored.
+- Written only through the MCP tools `remember` / `forget` (subprocess) and the dashboard (`/memory`, `/api/memories`, via `services/memory.py`). The agent opens its own read connection and appends the memories to every system prompt (`SidekickAgent._memory_block()`, bounded by `MEMORY_PROMPT_CHARS`, framed as data, not instructions).
+- `SIDEKICK_MEMORY_ENABLED` (editable on Settings, read live) off: `tools_for_turn()` hides `MEMORY_TOOL_NAMES`, nothing is injected, and a stale memory tool call is refused. Memories are shared by every chat and platform.
 
 ### Conversation history
 
