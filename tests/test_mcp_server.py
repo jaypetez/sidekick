@@ -38,6 +38,9 @@ def test_dispatch_all_tools_registered():
         "clear_completed",
         "delete_task_list",
         "rename_task_list",
+        "remember",
+        "list_memories",
+        "forget",
     ]
     for tool_name in expected_tools:
         handler = MagicMock(return_value={"ok": True})

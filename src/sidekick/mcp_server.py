@@ -1,12 +1,13 @@
 """
 MCP server exposing Chronary calendar + local SQLite task store as tools.
 
-Exposes thirteen tools to Claude:
+Exposes sixteen tools to Claude:
   - list_events, create_event, update_event, delete_event,
     find_free_time                                          (Chronary)
   - list_task_lists, list_tasks, add_tasks, complete_task,
     delete_task, clear_completed, delete_task_list, rename_task_list
                                                             (SQLite)
+  - remember, list_memories, forget                         (SQLite memory)
 """
 
 import asyncio
@@ -18,6 +19,7 @@ from mcp.server import Server
 
 from . import runtime_config
 from .calendar.chronary import ChronaryProvider
+from .storage.sqlite_memory import SQLiteMemoryStore
 from .storage.sqlite_tasks import SQLiteTaskStore
 
 
@@ -26,6 +28,7 @@ class MCPServer:
         self.timezone = runtime_config.timezone_name()
         self._calendar: ChronaryProvider | None = None
         self._tasks_store: SQLiteTaskStore | None = None
+        self._memory_store: SQLiteMemoryStore | None = None
         self.server = Server("sidekick")
         self._register_tools()
 
@@ -46,6 +49,12 @@ class MCPServer:
         if self._tasks_store is None:
             self._tasks_store = SQLiteTaskStore()
         return self._tasks_store
+
+    @property
+    def memory_store(self) -> SQLiteMemoryStore:
+        if self._memory_store is None:
+            self._memory_store = SQLiteMemoryStore()
+        return self._memory_store
 
     # ------------------------------------------------------------------
     # Tool registration
@@ -318,6 +327,59 @@ class MCPServer:
                         "required": ["list_name", "new_name"],
                     },
                 ),
+                types.Tool(
+                    name="remember",
+                    description=(
+                        "Save a lasting fact or preference about the user so you know it in "
+                        "future chats (e.g. 'Sarah is my sister', 'prefers morning "
+                        "meetings'). Only when the user asks you to remember something or "
+                        "states a lasting preference. Never save passwords, codes or other "
+                        "secrets. One short fact per call, written in the third person."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "content": {
+                                "type": "string",
+                                "description": "The fact, max 500 characters",
+                            },
+                        },
+                        "required": ["content"],
+                    },
+                ),
+                types.Tool(
+                    name="list_memories",
+                    description=(
+                        "List what you remember about the user, newest first, with ids. "
+                        "Optionally filter by text."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "query": {
+                                "type": "string",
+                                "description": "Only memories containing this text",
+                            },
+                        },
+                    },
+                ),
+                types.Tool(
+                    name="forget",
+                    description=(
+                        "Delete a saved memory, by id (from list_memories) or by a piece "
+                        "of its text that matches exactly one memory."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "memory_id": {"type": "integer"},
+                            "match": {
+                                "type": "string",
+                                "description": "Text the memory contains",
+                            },
+                        },
+                    },
+                ),
             ]
 
         @self.server.call_tool()  # type: ignore[untyped-decorator]
@@ -355,6 +417,9 @@ class MCPServer:
             "clear_completed": self._clear_completed,
             "delete_task_list": self._delete_task_list,
             "rename_task_list": self._rename_task_list,
+            "remember": self._remember,
+            "list_memories": self._list_memories,
+            "forget": self._forget,
         }
         handler = dispatch.get(name)
         if handler:
@@ -380,6 +445,18 @@ class MCPServer:
 
     def _find_free_time(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.calendar.find_free_time(args)
+
+    def _remember(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.memory_store.add(str(args.get("content", "")))
+
+    def _list_memories(self, args: dict[str, Any]) -> list[dict[str, Any]]:
+        return self.memory_store.list_memories(args.get("query"))
+
+    def _forget(self, args: dict[str, Any]) -> dict[str, Any]:
+        memory_id = args.get("memory_id")
+        return self.memory_store.forget(
+            int(memory_id) if memory_id is not None else None, args.get("match")
+        )
 
     # Helpers kept so tests / external callers can poke at the store
     def _find_task_list(self, list_name: str) -> int | None:

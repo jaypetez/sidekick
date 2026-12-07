@@ -120,6 +120,7 @@ _MCP_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "TIMEZONE",
         "SIDEKICK_DB_PATH",
         "SIDEKICK_CONFIG_DIR",
+        "SIDEKICK_MEMORY_MAX",
     }
 )
 
@@ -458,6 +459,7 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
     from aiohttp import web as aiohttp_web
 
     from .calendar.chronary import ChronaryProvider
+    from .storage.sqlite_memory import SQLiteMemoryStore
     from .storage.sqlite_tasks import SQLiteTaskStore
     from .web.auth import auth_token_problem, get_auth_token, is_loopback_host
 
@@ -500,6 +502,7 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
         bot_data=bot_data,
         task_store=task_store,
         calendar_provider=calendar_provider,
+        memory_store=SQLiteMemoryStore(),
     )
     runner = aiohttp_web.AppRunner(app)
     await runner.setup()

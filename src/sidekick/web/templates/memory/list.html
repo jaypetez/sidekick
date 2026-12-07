@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block title %}Memory{% endblock %}
+{% block content %}
+<h1>Memory</h1>
+<p class="hint">Facts and preferences Sidekick keeps across chats. It saves one when you ask it to remember something or tell it a lasting preference. Delete anything you don't want it to know.</p>
+{% if not enabled %}
+<p class="hint"><strong>Long-term memory is turned off</strong> on the <a href="/settings">Settings</a> page: these are kept but not used, and nothing new is saved.</p>
+{% endif %}
+
+{% if memories %}
+<table>
+  <thead><tr><th>#</th><th>Memory</th><th>Saved (UTC)</th><th>Actions</th></tr></thead>
+  <tbody>
+    {% for m in memories %}
+    <tr>
+      <td>{{ m.id }}</td>
+      <td>{{ m.content }}</td>
+      <td>{{ m.created_at }}</td>
+      <td>
+        <form method="post" action="/memory/{{ m.id }}/delete" style="display:inline">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <button type="submit" class="danger">Forget</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p>Nothing remembered yet. Try telling the bot <em>"remember that my sister is Sarah"</em>.</p>
+{% endif %}
+
+<section style="margin-top:32px">
+  <h2>Add a memory</h2>
+  <form method="post" action="/memory">
+    <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+    <div class="field"><label>Fact or preference</label><input name="content" maxlength="500" required></div>
+    <button type="submit">Remember</button>
+  </form>
+</section>
+{% endblock %}

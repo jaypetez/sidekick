@@ -24,6 +24,17 @@ def isolated_runtime_config(tmp_path, monkeypatch):
     runtime_config.reset_cache()
 
 
+@pytest.fixture(autouse=True)
+def isolated_db(tmp_path, monkeypatch):
+    """Point the default SQLite path at a per-test file.
+
+    Stores built without an explicit path or connection (the web app's task
+    store, the agent's memory store) would otherwise open the developer's
+    real ``$SIDEKICK_CONFIG_DIR/sidekick.db``.
+    """
+    monkeypatch.setenv("SIDEKICK_DB_PATH", str(tmp_path / "sidekick.db"))
+
+
 @pytest.fixture
 def mock_scheduler():
     scheduler = MagicMock()

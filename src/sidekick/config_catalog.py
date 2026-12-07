@@ -27,6 +27,7 @@ GROUPS: Final[tuple[str, ...]] = (
     "Slack",
     "Web dashboard",
     "Storage",
+    "Memory",
     "Limits",
     "CLI",
 )
@@ -226,6 +227,21 @@ CATALOG: Final[tuple[SettingSpec, ...]] = (
     ),
     SettingSpec(
         "CONFIG_FILE", "Storage", "Personality file", "Personality state.", f"{_IN_CFG}/config.json"
+    ),
+    # --- Memory ------------------------------------------------------------
+    SettingSpec(
+        "SIDEKICK_MEMORY_ENABLED",
+        "Memory",
+        "Long-term memory",
+        "Let the assistant remember facts and preferences across chats.",
+        "true",
+    ),
+    SettingSpec(
+        "SIDEKICK_MEMORY_MAX",
+        "Memory",
+        "Memory limit",
+        "Most memories kept; saving more asks you to forget one first.",
+        "200",
     ),
     # --- Limits ------------------------------------------------------------
     SettingSpec(

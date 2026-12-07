@@ -21,6 +21,7 @@ from aiohttp_session import AbstractStorage, session_middleware
 from aiohttp_session.cookie_storage import EncryptedCookieStorage
 
 from ..calendar.chronary import ChronaryProvider
+from ..storage.sqlite_memory import SQLiteMemoryStore
 from ..storage.sqlite_tasks import SQLiteTaskStore
 from ..webhooks import WEBHOOK_PATH, DeliveryLog
 from . import csrf as csrf_mod
@@ -31,6 +32,7 @@ from .handlers import (
     chat,
     dashboard,
     health,
+    memory,
     reminders,
     settings,
     system,
@@ -132,6 +134,7 @@ def make_app(
     task_store: SQLiteTaskStore | None = None,
     calendar_provider: ChronaryProvider | None = None,
     webhook_log: DeliveryLog | None = None,
+    memory_store: SQLiteMemoryStore | None = None,
 ) -> web.Application:
     """Build a configured aiohttp Application for the dashboard.
 
@@ -165,6 +168,9 @@ def make_app(
     # Created on first webhook delivery unless injected (tests pass an
     # in-memory one); see handlers/webhooks.py.
     app[webhook_handlers.WEBHOOK_LOG_KEY] = webhook_log
+    # Long-term memory (same SQLite file as tasks). None means the memory
+    # routes answer 503; production (bot.py) and tests pass one in.
+    app[memory.MEMORY_STORE_KEY] = memory_store
 
     templates_dir = Path(__file__).parent / "templates"
     jinja_env = aiohttp_jinja2.setup(
@@ -229,6 +235,10 @@ def make_app(
     app.router.add_post("/events", calendar_routes.create, name="calendar.create")
     app.router.add_post("/events/{id}", calendar_routes.update, name="calendar.update")
     app.router.add_post("/events/{id}/delete", calendar_routes.delete, name="calendar.delete")
+
+    app.router.add_get("/memory", memory.index, name="memory.index")
+    app.router.add_post("/memory", memory.create, name="memory.create")
+    app.router.add_post("/memory/{id}/delete", memory.delete, name="memory.delete")
 
     app.router.add_get("/settings", settings.index, name="settings.index")
     app.router.add_post(

@@ -16,6 +16,7 @@ def test_destructive_tools_membership() -> None:
         "delete_task",
         "clear_completed",
         "remove_reminder",
+        "forget",
     }
     assert DESTRUCTIVE_TOOLS == expected
 
