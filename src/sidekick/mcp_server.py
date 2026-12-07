@@ -1,8 +1,9 @@
 """
 MCP server exposing Chronary calendar + local SQLite task store as tools.
 
-Exposes twelve tools to Claude:
-  - list_events, create_event, update_event, delete_event   (Chronary)
+Exposes thirteen tools to Claude:
+  - list_events, create_event, update_event, delete_event,
+    find_free_time                                          (Chronary)
   - list_task_lists, list_tasks, add_tasks, complete_task,
     delete_task, clear_completed, delete_task_list, rename_task_list
                                                             (SQLite)
@@ -145,6 +146,53 @@ class MCPServer:
                             }
                         },
                         "required": ["event_id"],
+                    },
+                ),
+                types.Tool(
+                    name="find_free_time",
+                    description=(
+                        "Find free time on the calendar: open windows of at least "
+                        "duration_minutes between start_date and end_date, within "
+                        "earliest_hour-latest_hour local time each day. Use this for "
+                        "'when am I free?' or 'find me an hour on Thursday' instead of "
+                        "working it out from list_events. If the result has "
+                        "availability_state, the calendar data may be incomplete: "
+                        "tell the user the windows might not all be free."
+                    ),
+                    inputSchema={
+                        "type": "object",
+                        "properties": {
+                            "start_date": {
+                                "type": "string",
+                                "description": "First day to search (YYYY-MM-DD)",
+                            },
+                            "end_date": {
+                                "type": "string",
+                                "description": (
+                                    "Last day to search (YYYY-MM-DD), at most 14 days after "
+                                    "start_date. Defaults to start_date."
+                                ),
+                            },
+                            "duration_minutes": {
+                                "type": "integer",
+                                "description": "Shortest useful window in minutes (default 30)",
+                            },
+                            "earliest_hour": {
+                                "type": "integer",
+                                "description": (
+                                    "Local hour (0-23) the day starts (default 8). "
+                                    "E.g. 12 for 'afternoon'."
+                                ),
+                            },
+                            "latest_hour": {
+                                "type": "integer",
+                                "description": (
+                                    "Local hour (1-24) the day ends (default 20). "
+                                    "E.g. 17 for 'during work hours'."
+                                ),
+                            },
+                        },
+                        "required": ["start_date"],
                     },
                 ),
                 types.Tool(
@@ -298,6 +346,7 @@ class MCPServer:
             "create_event": self._create_event,
             "update_event": self._update_event,
             "delete_event": self._delete_event,
+            "find_free_time": self._find_free_time,
             "list_task_lists": self._list_task_lists,
             "list_tasks": self._list_tasks,
             "add_tasks": self._add_tasks,
@@ -328,6 +377,9 @@ class MCPServer:
 
     def _delete_event(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.calendar.delete_event(args)
+
+    def _find_free_time(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self.calendar.find_free_time(args)
 
     # Helpers kept so tests / external callers can poke at the store
     def _find_task_list(self, list_name: str) -> int | None:
