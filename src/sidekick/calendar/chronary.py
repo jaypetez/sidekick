@@ -198,7 +198,7 @@ class ChronaryProvider(CalendarProvider):
         size (15 min), merges the touching slots back into continuous free
         windows, clips them to ``earliest_hour``-``latest_hour`` local time
         each day and to "not in the past", then keeps the ones long enough.
-        Merging ourselves (rather than asking for ``slot_duration=1h``)
+        Merging ourselves (rather than asking for ``duration=1h``)
         means any length works, not just Chronary's 15m..2h sizes.
         """
         tz = ZoneInfo(self.timezone)
@@ -222,7 +222,7 @@ class ChronaryProvider(CalendarProvider):
             self.calendar_id,
             start=_to_utc_z(range_start),
             end=_to_utc_z(range_end),
-            slot_duration="15m",
+            duration="15m",
         )
         slots = sorted(
             (_parse_instant(_attr(s, "start")), _parse_instant(_attr(s, "end")))
@@ -243,13 +243,22 @@ class ChronaryProvider(CalendarProvider):
                         "minutes": int((end - start).total_seconds() // 60),
                     }
                 )
-        return {
+        answer: dict[str, Any] = {
             "timezone": self.timezone,
             "duration_minutes": duration,
             "hours": f"{earliest:02d}:00-{latest:02d}:00",
             "free": windows[:MAX_FREE_WINDOWS],
             "truncated": len(windows) > MAX_FREE_WINDOWS,
         }
+        # When an external (synced) calendar is stale or failed, Chronary says
+        # so: the slots may then look free when they aren't. Pass it on.
+        state = _attr(result, "availability_state")
+        if state and state != "complete":
+            answer["availability_state"] = state
+            answer["warnings"] = [
+                str(_attr(w, "message", w)) for w in (_attr(result, "warnings") or [])
+            ]
+        return answer
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:

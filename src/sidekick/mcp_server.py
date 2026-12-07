@@ -155,7 +155,9 @@ class MCPServer:
                         "duration_minutes between start_date and end_date, within "
                         "earliest_hour-latest_hour local time each day. Use this for "
                         "'when am I free?' or 'find me an hour on Thursday' instead of "
-                        "working it out from list_events."
+                        "working it out from list_events. If the result has "
+                        "availability_state, the calendar data may be incomplete: "
+                        "tell the user the windows might not all be free."
                     ),
                     inputSchema={
                         "type": "object",

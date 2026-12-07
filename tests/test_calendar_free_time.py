@@ -24,6 +24,8 @@ def _provider(slots: list[tuple[str, str]]) -> tuple[ChronaryProvider, MagicMock
     client.availability.get_calendar.return_value = SimpleNamespace(
         calendar_id="cal_test",
         slots=[SimpleNamespace(start=s, end=e) for s, e in slots],
+        availability_state="complete",
+        warnings=[],
     )
     provider = ChronaryProvider(
         client=client, agent_id="agt_test", calendar_id="cal_test", timezone=TZ
@@ -57,7 +59,7 @@ def test_queries_whole_local_days_in_utc_at_finest_slot_size():
         "cal_test",
         start="2030-12-12T06:00:00Z",
         end="2030-12-14T06:00:00Z",
-        slot_duration="15m",
+        duration="15m",
     )
 
 
@@ -127,9 +129,7 @@ def test_time_already_past_today_is_not_offered():
 
 
 def test_results_are_capped():
-    # One free hour every day at noon for 14 days, at 15-minute granularity
-    # each window is distinct: 14 windows, well under the cap, so instead
-    # build many short windows on one day.
+    # Many short, separate windows on one day: more than the cap.
     slots = []
     t = datetime(2030, 12, 12, 14, 0, tzinfo=ZoneInfo("UTC"))  # 08:00 local
     for _ in range(MAX_FREE_WINDOWS + 5):
@@ -170,3 +170,22 @@ def test_datetime_slot_values_are_accepted():
     result = provider.find_free_time({"start_date": "2030-12-12"})
 
     assert result["free"][0]["start"] == "2030-12-12T12:00-06:00"
+
+
+def test_complete_availability_adds_no_warning():
+    provider, _ = _provider([])
+    result = provider.find_free_time({"start_date": "2030-12-12"})
+    assert "availability_state" not in result
+
+
+def test_incomplete_availability_is_passed_on():
+    provider, client = _provider([("2030-12-12T18:00:00Z", "2030-12-12T19:00:00Z")])
+    response = client.availability.get_calendar.return_value
+    response.availability_state = "stale"
+    response.warnings = [SimpleNamespace(code="availability_incomplete", message="iCal feed stale")]
+
+    result = provider.find_free_time({"start_date": "2030-12-12"})
+
+    assert result["availability_state"] == "stale"
+    assert result["warnings"] == ["iCal feed stale"]
+    assert result["free"]  # windows are still returned
