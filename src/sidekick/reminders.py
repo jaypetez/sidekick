@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
 
+from apscheduler.events import EVENT_JOB_MISSED, JobExecutionEvent
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
@@ -314,7 +315,12 @@ def _validate_reminder(payload: Any) -> dict[str, Any] | None:
 
 
 def load_custom_reminders(scheduler: AsyncIOScheduler, agent: "SidekickAgent") -> None:
-    """Load saved custom reminders and register them with the scheduler."""
+    """Load saved custom reminders and register them with the scheduler.
+
+    Also starts watching for one-offs missed while the process is running
+    (see :func:`_handle_missed_job`).
+    """
+    scheduler.add_listener(lambda event: _handle_missed_job(agent, event), EVENT_JOB_MISSED)
     try:
         reminders = _read_reminders_file()
     except RemindersFileError:
@@ -384,6 +390,52 @@ def _drop_reminders(ids: set[str]) -> None:
         kept = [r for r in reminders if not (isinstance(r, dict) and r.get("id") in ids)]
         if len(kept) != len(reminders):
             _write_reminders_file(kept)
+
+
+def _handle_missed_job(agent: "SidekickAgent", event: JobExecutionEvent) -> None:
+    """Clean up a one-off the scheduler skipped for being too late, and say so.
+
+    Happens when the host sleeps past its time. APScheduler drops the job
+    without calling it, so ``send_custom_reminder`` can't remove the entry.
+    """
+    with _file_lock:
+        try:
+            reminders = _read_reminders_file()
+        except RemindersFileError:
+            logger.exception("Could not clean up missed reminder %s", event.job_id)
+            return
+        entry = next(
+            (r for r in reminders if isinstance(r, dict) and r.get("id") == event.job_id), None
+        )
+        # Recurring reminders just wait for their next run, and a one-off
+        # that was rescheduled in the meantime is no longer stale.
+        if entry is None or not _is_stale_one_off(entry["schedule"]):
+            return
+        _drop_reminders({event.job_id})
+    logger.warning("One-off reminder %s was missed and removed", event.job_id)
+    task = asyncio.get_running_loop().create_task(_send_missed_notice(agent, entry))
+    _notice_tasks.add(task)
+    task.add_done_callback(_notice_tasks.discard)
+
+
+# Strong references: the event loop only keeps weak ones to running tasks.
+_notice_tasks: set[asyncio.Task[None]] = set()
+
+
+async def _send_missed_notice(agent: "SidekickAgent", reminder: dict[str, Any]) -> None:
+    chat_id = os.getenv("REMINDER_CHAT_ID")
+    if agent.bot is None or not chat_id:
+        return
+    tz = runtime_config.timezone_name()
+    due = _parse_run_at(reminder["schedule"]["run_at"], tz).astimezone(ZoneInfo(tz))
+    text = (
+        f"Missed reminder: {reminder['message']} "
+        f"(was due {due.strftime('%a %b %d')}, {timefmt.clock(due)})"
+    )
+    try:
+        await agent.bot.send_message(chat_id=int(chat_id), text=text)
+    except Exception:
+        logger.exception("Failed to send missed-reminder notice to chat %s", chat_id)
 
 
 def _build_trigger(

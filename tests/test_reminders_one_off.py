@@ -5,6 +5,7 @@ They fire once at ``run_at``, then remove themselves from reminders.json.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 import pytest
+from apscheduler.events import EVENT_JOB_MISSED
+from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
 
@@ -184,6 +187,82 @@ async def test_recurring_fire_keeps_entry(tmp_reminders_file, monkeypatch):
     await reminders.send_custom_reminder(_agent(), "b")
 
     assert _saved(tmp_reminders_file) == [entry]
+
+
+# --- missed while the host slept -----------------------------------------------
+
+
+async def _run_overdue(agent, entries: list[dict]) -> AsyncIOScheduler:
+    """Hand overdue jobs to a live scheduler: what it finds when the host wakes up."""
+    sched = AsyncIOScheduler(timezone="UTC")
+    reminders.load_custom_reminders(sched, agent)
+    missed = asyncio.Event()
+    sched.add_listener(lambda _event: missed.set(), EVENT_JOB_MISSED)
+    reminders._write_reminders_file(entries)
+    for entry in entries:
+        reminders._register_job(sched, agent, entry, TZ)
+        late = datetime.now(ZoneInfo(TZ)) - timedelta(hours=1)
+        sched.modify_job(entry["id"], next_run_time=late)
+    sched.start()
+    await asyncio.wait_for(missed.wait(), 5)
+    await asyncio.gather(*asyncio.all_tasks() - {asyncio.current_task()})  # the notice
+    return sched
+
+
+@pytest.mark.asyncio
+async def test_missed_one_off_is_removed_and_reported(tmp_reminders_file, monkeypatch):
+    """Regression: it vanished silently and stayed listed as "Paused" for ever."""
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    agent = _agent()
+    run_at = _local(-timedelta(hours=1))
+    entry = {
+        "id": "once",
+        "message": "take the bins out",
+        "schedule": {"type": "date", "run_at": run_at.isoformat()},
+    }
+
+    sched = await _run_overdue(agent, [entry])
+    try:
+        assert _saved(tmp_reminders_file) == []
+        assert reminders.get_all_reminders(sched) == []
+        agent.process_message.assert_not_awaited()  # not delivered late
+        agent.bot.send_message.assert_awaited_once()
+        sent = agent.bot.send_message.await_args.kwargs
+        assert sent["chat_id"] == 123
+        assert sent["text"].startswith("Missed reminder: take the bins out (was due ")
+    finally:
+        sched.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_missed_recurring_reminder_is_kept(tmp_reminders_file, monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    agent = _agent()
+    entry = {
+        "id": "daily",
+        "message": "b",
+        # Not due around now, so the scheduler has one overdue run and no current one.
+        "schedule": {"type": "cron", "hour": _local(timedelta(hours=12)).hour, "minute": 0},
+    }
+
+    sched = await _run_overdue(agent, [entry])
+    try:
+        assert _saved(tmp_reminders_file) == [entry]
+        assert sched.get_job("daily").next_run_time is not None
+        agent.bot.send_message.assert_not_awaited()
+    finally:
+        sched.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_missed_one_off_without_bot_is_still_removed(tmp_reminders_file):
+    agent = MagicMock(bot=None)
+    past = {"type": "date", "run_at": _local(-timedelta(hours=1)).isoformat()}
+
+    sched = await _run_overdue(agent, [{"id": "once", "message": "a", "schedule": past}])
+    sched.shutdown(wait=False)
+
+    assert _saved(tmp_reminders_file) == []
 
 
 # --- restore on startup ------------------------------------------------------
