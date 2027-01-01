@@ -156,6 +156,29 @@ async def test_bad_request_caused_by_history_drops_it_and_answers():
 
 
 @pytest.mark.asyncio
+async def test_model_is_told_when_earlier_turns_were_dropped():
+    """ "Yes, the first one" without its context must not be guessed at."""
+    systems: list[str] = []
+
+    async def chat(*, system, messages, tools, max_tokens):
+        systems.append(system)
+        if messages[0]["content"] == "prior":
+            raise _bad_request("prompt is too long")
+        return _tool_use_response("list_tasks", {}) if len(systems) == 2 else _text_response("?")
+
+    agent = _make_agent(llm=MagicMock(chat=chat))
+    agent.session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[]))
+    agent.conversation_history[42] = list(PRIOR)
+
+    await agent.process_message(42, "yes, the first one")
+    await agent.process_message(42, "thanks")
+
+    # Rejected call, retry, call after the tool result, then the next turn.
+    told = ["earlier messages in this conversation were lost" in s for s in systems]
+    assert told == [False, True, True, False]
+
+
+@pytest.mark.asyncio
 async def test_bad_request_unrelated_to_history_keeps_it():
     """A spend limit is also a 400; it fails with or without the history."""
     llm = MagicMock()

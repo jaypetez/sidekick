@@ -42,6 +42,13 @@ MAX_TOOL_ITERATIONS = 10
 
 # Shown with the reply when the provider rejected a chat's earlier turns.
 HISTORY_DROPPED_NOTE = "(I had to forget our earlier conversation to answer this.)"
+# Tells the model the same, so it doesn't guess what "yes, the first one" meant.
+HISTORY_DROPPED_PROMPT = """
+
+The earlier messages in this conversation were lost and you cannot see them. If the \
+user's message depends on them (for example "yes", "the first one" or "delete it"), do \
+not guess and do not call a tool that changes anything: say that you lost the earlier \
+messages and ask what they mean."""
 
 # Tools whose effects are irreversible. Currently used as documentation +
 # soft signal for log review; future work may add confirmation gating.
@@ -407,14 +414,15 @@ class SidekickAgent:
             try:
                 response = await self._call_llm(system, history)
             except anthropic.BadRequestError as e:
-                # Corrupt or overlong history gives a 400, but so do a spend
-                # limit and other faults, and the API has no code to tell them
-                # apart. So ask again without the earlier turns: only if that
-                # works were they the problem. Otherwise this raises and the
-                # stored history is kept.
+                # Corrupt or overlong history gives a 400, but so can a spend
+                # limit and other faults. Some causes have an ``error_code``,
+                # but not all, so its absence proves nothing. So ask again
+                # without the earlier turns: only if that works were they the
+                # problem. Otherwise this raises and the stored history is kept.
                 if not turn_start:
                     raise
                 logger.warning("LLM rejected the request; retrying without history: %s", e)
+                system += HISTORY_DROPPED_PROMPT  # for the rest of this turn
                 response = await self._call_llm(system, history[turn_start:])
                 del history[:turn_start]
                 turn_start = 0
