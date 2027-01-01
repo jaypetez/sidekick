@@ -12,6 +12,10 @@
   <button type="submit" class="secondary">Refresh</button>
 </form>
 
+{% if truncated %}
+<p class="error-banner">Showing {{ events|length }} events, the most this page can list. There may be more: choose a shorter window to see them all.</p>
+{% endif %}
+
 {% if events %}
 <table>
   <thead><tr><th>When ({{ tz }})</th><th>Summary</th><th>Location</th><th>Actions</th></tr></thead>

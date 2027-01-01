@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+from sidekick.calendar.chronary import MAX_EVENTS
 from sidekick.web import make_app
 
 from .conftest import CsrfClient
@@ -146,3 +147,16 @@ async def test_update_event_rejects_bad_fields_without_updating(cal_client, cale
     assert error["code"] == "invalid_field"
     assert next(iter(bad)) in error["message"]
     calendar_provider.update_event.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "truncated"), [(80, False), (MAX_EVENTS, True)])
+async def test_list_events_returns_all_or_says_truncated(
+    cal_client, calendar_provider, count, truncated
+):
+    calendar_provider.list_events.side_effect = lambda args: [
+        {"id": f"evt_{i}", "summary": "x"} for i in range(count)
+    ][: args["max_results"]]
+    data = (await (await cal_client.get("/api/events?days=90")).json())["data"]
+    assert len(data["events"]) == count
+    assert data["truncated"] is truncated

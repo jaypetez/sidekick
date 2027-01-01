@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
 from ...services import calendar as calendar_service
 from .envelope import error, ok
@@ -32,7 +33,14 @@ async def index(request: web.Request) -> web.Response:
     except Exception as exc:
         logger.exception("list_events failed")
         return error("provider_error", redact_error(exc), status=502)
-    return ok({"events": events, "days": max(1, min(days, 90))})
+    return ok(
+        {
+            "events": events,
+            "days": max(1, min(days, 90)),
+            # The provider stops at MAX_EVENTS without saying if there were more.
+            "truncated": len(events) >= MAX_EVENTS,
+        }
+    )
 
 
 async def create(request: web.Request) -> web.Response:

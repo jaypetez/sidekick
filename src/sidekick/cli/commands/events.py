@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from typing import Any
 from urllib.parse import quote
 
@@ -37,6 +38,8 @@ def _list(client: ApiClient, args: argparse.Namespace) -> None:
         emit_json(data)
         return
     emit_table(data.get("events", []), ["id", "summary", "start", "end", "location"])
+    if data.get("truncated"):
+        sys.stderr.write("There may be more events; use a smaller --days to see them all.\n")
 
 
 def _add(client: ApiClient, args: argparse.Namespace) -> None:
