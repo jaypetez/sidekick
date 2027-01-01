@@ -97,10 +97,14 @@ async def update(
         llm_reloaded = await llm_service.rebuild_client(agent)
 
     restart_required = sorted(runtime_config.RESTART_REQUIRED_KEYS & changes.keys())
-    if scheduler is not None and _REMINDER_KEYS & changes.keys():
+    # Even if a value is the same as before: an earlier save may have failed
+    # after storing it but before the job was updated.
+    reminder_keys = _REMINDER_KEYS & changes.keys()
+    if scheduler is not None and reminder_keys:
         from ..reminders import apply_builtin_settings
 
-        restart_required = sorted(set(restart_required) | set(apply_builtin_settings(scheduler)))
+        pending = apply_builtin_settings(scheduler, reminder_keys)
+        restart_required = sorted(set(restart_required) | set(pending))
 
     return {
         "applied": applied,

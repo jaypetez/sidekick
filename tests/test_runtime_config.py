@@ -190,6 +190,34 @@ def test_persist_leaves_no_temp_files(isolated_runtime_config):
     assert leftovers == [Path(isolated_runtime_config).name]
 
 
+@pytest.mark.parametrize(
+    "save",
+    [
+        lambda: runtime_config.set_value("CLAUDE_MODEL", "new"),
+        lambda: runtime_config.unset("CLAUDE_MODEL"),
+        lambda: runtime_config.set_builtin_paused("morning_summary", True),
+    ],
+    ids=["set_value", "unset", "set_builtin_paused"],
+)
+def test_overlay_is_replaced_only_after_the_write(monkeypatch, save):
+    """Readers take no lock, so the dict they hold must never change under them."""
+    runtime_config.set_value("CLAUDE_MODEL", "old")
+    held = runtime_config._load()
+
+    def _fail(_src, _dst):
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as broken:
+        broken.setattr("sidekick.runtime_config.os.replace", _fail)
+        with pytest.raises(OSError, match="No space left"):
+            save()
+    assert runtime_config._load() == {"CLAUDE_MODEL": "old"}
+
+    save()
+    assert held == {"CLAUDE_MODEL": "old"}
+    assert runtime_config._load() != held
+
+
 def test_source_reports_override_env_and_default(monkeypatch):
     monkeypatch.delenv("OLLAMA_MODEL", raising=False)
     assert runtime_config.source("OLLAMA_MODEL") == "default"
