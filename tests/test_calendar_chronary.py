@@ -267,7 +267,11 @@ def test_create_event_all_day_flag():
         }
     )
 
-    assert client.events.create.call_args.kwargs["all_day"] is True
+    kwargs = client.events.create.call_args.kwargs
+    assert kwargs["all_day"] is True
+    # The API schema asks for a date-time, not a bare date.
+    assert kwargs["start_time"] == "2026-12-25T00:00:00Z"
+    assert kwargs["end_time"] == "2026-12-26T00:00:00Z"
 
 
 # -------------------------------------------------------------------
@@ -342,6 +346,98 @@ def test_update_event_normalizes_datetimes_to_z():
     kwargs = client.events.update.call_args.kwargs
     assert kwargs["start_time"] == "2026-04-01T17:00:00Z"
     assert kwargs["end_time"] == "2026-04-01T18:00:00Z"
+
+
+def _update_kwargs(args, *, existing=None, timezone="America/Los_Angeles"):
+    client = MagicMock()
+    client.events.get.return_value = existing
+    client.events.update.return_value = {"id": "evt_1", "title": "t"}
+    provider = _make_provider(client=client, timezone=timezone)
+    provider.update_event({"event_id": "evt_1", **args})
+    return client.events.update.call_args.kwargs
+
+
+def test_update_turns_an_all_day_event_into_a_timed_one():
+    """Without ``all_day=False`` the event stayed all-day, and 6 PM Pacific
+    (02:00 UTC) snapped to the next day."""
+    kwargs = _update_kwargs(
+        {
+            "start_datetime": "2026-11-19T18:00:00-08:00",
+            "end_datetime": "2026-11-19T19:00:00-08:00",
+        }
+    )
+    assert kwargs["all_day"] is False
+    assert kwargs["start_time"] == "2026-11-20T02:00:00Z"
+    assert kwargs["end_time"] == "2026-11-20T03:00:00Z"
+
+
+def test_update_turns_a_timed_event_into_an_all_day_one():
+    kwargs = _update_kwargs({"start_datetime": "2026-11-19", "end_datetime": "2026-11-20"})
+    assert kwargs["all_day"] is True
+    assert kwargs["start_time"] == "2026-11-19T00:00:00Z"
+    assert kwargs["end_time"] == "2026-11-20T00:00:00Z"
+
+
+@pytest.mark.parametrize(
+    ("end", "all_day"), [("2026-11-21", True), ("2026-11-19T20:00:00-08:00", False)]
+)
+def test_update_can_move_one_end_without_switching_kind(end, all_day):
+    kwargs = _update_kwargs({"end_datetime": end}, existing={"all_day": all_day})
+    assert kwargs["all_day"] is all_day
+    assert "start_time" not in kwargs
+
+
+@pytest.mark.parametrize(
+    ("args", "was_all_day"),
+    [
+        ({"end_datetime": "2026-11-19T19:00:00-08:00"}, True),
+        ({"start_datetime": "2026-11-19"}, False),
+        ({"start_datetime": "2026-11-19", "end_datetime": "2026-11-19T19:00:00-08:00"}, False),
+    ],
+)
+def test_update_refuses_half_a_switch(args, was_all_day):
+    with pytest.raises(ValueError, match="both"):
+        _update_kwargs(args, existing={"all_day": was_all_day})
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        {"start_datetime": "2026-11-20T00:00:00Z", "end_datetime": "2026-11-21T00:00:00Z"},
+        {"end_datetime": "2026-11-21T00:00:00Z"},
+    ],
+)
+def test_update_accepts_all_day_times_in_the_listed_form(times):
+    """list_events writes all-day dates as midnight UTC; sending those back
+    must not turn the event into a timed one on the previous evening."""
+    kwargs = _update_kwargs(times, existing={"all_day": True})
+    assert kwargs["all_day"] is True
+    assert kwargs["end_time"] == "2026-11-21T00:00:00Z"
+
+
+def test_update_to_utc_midnight_keeps_a_timed_event_timed():
+    kwargs = _update_kwargs(
+        {"start_datetime": "2026-11-20T00:00:00Z", "end_datetime": "2026-11-21T00:00:00Z"},
+        existing={"all_day": False},
+    )
+    assert kwargs["all_day"] is False
+
+
+def test_create_refuses_a_date_mixed_with_a_datetime():
+    client = MagicMock()
+    with pytest.raises(ValueError, match="both"):
+        _make_provider(client=client).create_event(
+            {
+                "summary": "Trip",
+                "start_datetime": "2026-11-19T18:00:00-08:00",
+                "end_datetime": "2026-11-21",
+            }
+        )
+    client.events.create.assert_not_called()
+
+
+def test_update_without_times_leaves_all_day_alone():
+    assert "all_day" not in _update_kwargs({"summary": "New"})
 
 
 # -------------------------------------------------------------------

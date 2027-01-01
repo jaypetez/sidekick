@@ -58,13 +58,14 @@ def _normalize_event_datetime(value: str, default_tz: str) -> str:
     web dashboard's HTML ``<input type="datetime-local">`` (naive form like
     ``2026-05-26T13:00``). Chronary only accepts ``Z``-suffix UTC, so we:
 
-    * pass date-only strings (``YYYY-MM-DD``, no ``T``) through unchanged so
-      all-day events still flow into the SDK with ``all_day=True``;
+    * turn date-only strings (``YYYY-MM-DD``, no ``T``) into midnight UTC of
+      that date, which is how Chronary writes all-day events (the caller sends
+      ``all_day=True`` with them);
     * parse anything with a ``T``, attach ``default_tz`` if the value is
       naive, and re-emit as ``Z``-suffix UTC.
     """
     if "T" not in value:
-        return value
+        return f"{date.fromisoformat(value).isoformat()}T00:00:00Z"
     # ``fromisoformat`` accepts ``Z`` natively on 3.11+.
     parsed = datetime.fromisoformat(value)
     if parsed.tzinfo is None:
@@ -136,8 +137,8 @@ class ChronaryProvider(CalendarProvider):
 
     def create_event(self, args: dict[str, Any]) -> dict[str, Any]:
         # Chronary's API rejects offset and naive datetime forms — normalize
-        # to ``Z``-suffix UTC. Date-only strings (all-day events) are passed
-        # through unchanged.
+        # to ``Z``-suffix UTC. Date-only strings (all-day events) become
+        # midnight UTC of that date.
         metadata: dict[str, Any] = {}
         if args.get("location"):
             metadata["location"] = args["location"]
@@ -154,8 +155,8 @@ class ChronaryProvider(CalendarProvider):
             kwargs["description"] = args["description"]
         if metadata:
             kwargs["metadata"] = metadata
-        # `all_day` events use plain YYYY-MM-DD; Chronary accepts via all_day flag.
-        if "T" not in args["start_datetime"]:
+        # Plain YYYY-MM-DD dates mean an all-day event.
+        if _are_dates([args["start_datetime"], args["end_datetime"]]):
             kwargs["all_day"] = True
 
         event = self.client.events.create(**kwargs)
@@ -172,6 +173,11 @@ class ChronaryProvider(CalendarProvider):
             kwargs["title"] = args["summary"]
         if "description" in args:
             kwargs["description"] = args["description"]
+        times = [args[k] for k in ("start_datetime", "end_datetime") if k in args]
+        if times:
+            # Chronary keeps an event all-day (or timed) unless told otherwise,
+            # and would snap new times on an all-day event to whole days.
+            kwargs["all_day"] = self._all_day_for_update(event_id, times)
         if "start_datetime" in args:
             kwargs["start_time"] = _normalize_event_datetime(args["start_datetime"], self.timezone)
         if "end_datetime" in args:
@@ -192,6 +198,26 @@ class ChronaryProvider(CalendarProvider):
             calendar_id=self.calendar_id, event_id=event_id, **kwargs
         )
         return _event_to_dict(updated, self.timezone)
+
+    def _all_day_for_update(self, event_id: str, times: list[str]) -> bool:
+        """Whether an event given these new start/end values is all-day.
+
+        Dates mean all-day and datetimes mean timed. Switching needs both ends:
+        the one left out would keep a value that makes no sense any more.
+        """
+        all_day = _are_dates(times)
+        as_listed = all(_is_utc_midnight(t) for t in times)
+        if len(times) == 1 or as_listed:
+            existing = self.client.events.get(calendar_id=self.calendar_id, event_id=event_id)
+            was_all_day = bool(_attr(existing, "all_day", False))
+            if was_all_day and as_listed:
+                return True  # our own form for all-day events, sent back to us
+            if len(times) == 1 and was_all_day != all_day:
+                raise ValueError(
+                    "give both start_datetime and end_datetime to switch an event between "
+                    "all-day and timed"
+                )
+        return all_day
 
     def delete_event(self, args: dict[str, Any]) -> dict[str, Any]:
         event_id = args["event_id"]
@@ -268,6 +294,22 @@ class ChronaryProvider(CalendarProvider):
                 str(_attr(w, "message", w)) for w in (_attr(result, "warnings") or [])
             ]
         return answer
+
+
+def _are_dates(times: list[str]) -> bool:
+    """True if all of these are plain dates, False if all are date-times."""
+    dates = "T" not in times[0]
+    if any(("T" not in t) != dates for t in times):
+        raise ValueError(
+            "start_datetime and end_datetime must both be dates (all-day) or both "
+            "be date-times (timed)"
+        )
+    return dates
+
+
+def _is_utc_midnight(value: str) -> bool:
+    """Whether this is how ``list_events`` writes an all-day event's date."""
+    return value.endswith(("T00:00:00Z", "T00:00:00+00:00"))
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
