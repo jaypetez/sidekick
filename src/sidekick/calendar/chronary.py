@@ -17,7 +17,7 @@ Known feature gaps vs Google Calendar:
 """
 
 import os
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -93,12 +93,16 @@ class ChronaryProvider(CalendarProvider):
         max_results = max(1, min(int(args.get("max_results") or DEFAULT_MAX_EVENTS), MAX_EVENTS))
 
         tz = ZoneInfo(self.timezone)
-        start_after = _to_utc_z(datetime.strptime(start_date, "%Y-%m-%d").replace(tzinfo=tz))
-        start_before = _to_utc_z(
-            datetime.strptime(end_date, "%Y-%m-%d").replace(
-                hour=23, minute=59, second=59, tzinfo=tz
-            )
+        first = datetime.strptime(start_date, "%Y-%m-%d")
+        last = datetime.strptime(end_date, "%Y-%m-%d")
+        # Chronary filters on the start instant, and an all-day event starts at
+        # midnight UTC of its date. West of UTC that is before local midnight,
+        # so ask from whichever midnight comes first (one second early, since
+        # the docs say "starting after") and drop other days' events below.
+        start_after = _to_utc_z(
+            min(first.replace(tzinfo=tz), first.replace(tzinfo=UTC)) - timedelta(seconds=1)
         )
+        start_before = _to_utc_z(last.replace(hour=23, minute=59, second=59, tzinfo=tz))
 
         # Use the calendar-scoped endpoint (``GET /v1/calendars/{cal}/events``)
         # so we see every event in the calendar, not just the subset the
@@ -110,20 +114,23 @@ class ChronaryProvider(CalendarProvider):
         # The SDK returns one page (a ``SyncPager`` with ``data``/``total``);
         # follow ``offset`` until we have ``max_results`` or everything. Taking
         # only the first page silently truncated "what's on this month?".
+        # ``offset`` counts what the API sent, not what survived the day filter.
         events: list[Any] = []
+        offset = 0
         while len(events) < max_results:
             result = self.client.events.list(
                 self.calendar_id,
                 start_after=start_after,
                 start_before=start_before,
-                limit=min(PAGE_SIZE, max_results - len(events)),
-                offset=len(events) or None,
+                limit=PAGE_SIZE,
+                offset=offset or None,
             )
             # Plain lists are accepted for the older test doubles.
             page = list(result.data) if hasattr(result, "data") else list(result)
-            events.extend(page)
+            offset += len(page)
+            events.extend(e for e in page if _starts_on(e, tz, first.date(), last.date()))
             total = _attr(result, "total")
-            if not page or not isinstance(total, int) or len(events) >= total:
+            if not page or not isinstance(total, int) or offset >= total:
                 break
         return [_event_to_dict(e, self.timezone) for e in events[:max_results]]
 
@@ -333,6 +340,20 @@ def _event_to_dict(event: Any, tz_name: str) -> dict[str, Any]:
         "all_day": all_day,
         "recurring_event_id": _attr(event, "recurring_event_id"),
     }
+
+
+def _starts_on(event: Any, tz: ZoneInfo, first: date, last: date) -> bool:
+    """Whether an event's start date is in ``first``..``last`` (inclusive).
+
+    A timed event's date is the local one. An all-day event's date is the UTC
+    date of its start: Chronary stores it as midnight UTC of the day it is on.
+    """
+    try:
+        start = _parse_instant(_attr(event, "start_time"))
+    except ValueError:
+        return True  # unreadable start: show it rather than hide it
+    zone = UTC if _attr(event, "all_day", False) else tz
+    return first <= start.astimezone(zone).date() <= last
 
 
 def _now(tz: ZoneInfo) -> datetime:
