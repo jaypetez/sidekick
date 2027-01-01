@@ -196,7 +196,9 @@ def _response_ollama_to_anthropic(response: Any) -> SimpleNamespace:
     text = msg.get("content", "") if isinstance(msg, dict) else getattr(msg, "content", "")
 
     blocks: list[Any] = []
-    if text:
+    # Anthropic rejects whitespace-only text blocks, and this block stays in the
+    # history if the user switches provider.
+    if text and text.strip():
         blocks.append(SimpleNamespace(type="text", text=text))
 
     for call in tool_calls:

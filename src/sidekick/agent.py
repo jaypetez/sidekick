@@ -14,6 +14,7 @@ import os
 import weakref
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -218,6 +219,16 @@ REMINDER_TOOL_DEFS = [
 ]
 
 
+def _storable(content: list[Any]) -> list[Any]:
+    """``content`` blocks in a form any provider can send back.
+
+    The Ollama adapter returns ``SimpleNamespace`` blocks, which the Anthropic
+    SDK can't serialise. History outlives a provider switch, so store them as
+    plain dicts. The SDK's own blocks already work with both providers.
+    """
+    return [dict(vars(b)) if isinstance(b, SimpleNamespace) else b for b in content]
+
+
 class SidekickAgent:
     def __init__(
         self,
@@ -414,13 +425,13 @@ class SidekickAgent:
             if response.stop_reason == "end_turn":
                 # Extract text from the response and save to history
                 text = self._extract_text(response.content)
-                history.append({"role": "assistant", "content": response.content})
+                history.append({"role": "assistant", "content": _storable(response.content)})
                 return text
 
             if response.stop_reason == "tool_use":
                 # Append the full assistant message (text + tool_use blocks),
                 # then all tool results in a single user message.
-                history.append({"role": "assistant", "content": response.content})
+                history.append({"role": "assistant", "content": _storable(response.content)})
                 history.append({"role": "user", "content": await self._run_tools(response)})
                 continue
 

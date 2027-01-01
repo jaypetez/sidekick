@@ -424,3 +424,67 @@ def test_handle_reminder_tool_unknown_name_returns_error():
     agent = _make_agent(scheduler=MagicMock(), bot=MagicMock())
     result = agent._handle_reminder_tool("nope", {})
     assert result == {"error": "Unknown reminder tool: nope"}
+
+
+@pytest.mark.asyncio
+async def test_ollama_history_survives_switch_to_anthropic(aiohttp_server, monkeypatch):
+    """Blocks stored from Ollama replies must serialise in a later Anthropic request."""
+    from aiohttp import web
+
+    from sidekick.llm.anthropic import AnthropicClient
+    from sidekick.llm.ollama import OllamaClient
+
+    requests: list[dict] = []
+
+    async def messages(request):
+        requests.append(await request.json())
+        return web.json_response(
+            {
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-test",
+                "content": [{"type": "text", "text": "hello from claude"}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/messages", messages)
+    server = await aiohttp_server(app)
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", str(server.make_url("")).rstrip("/"))
+
+    call = {"id": "call_1", "function": {"name": "list_events", "arguments": {"days": 1}}}
+    fake = MagicMock()
+    fake.chat = AsyncMock(
+        side_effect=[
+            {"message": {"content": "\n", "tool_calls": [call]}},
+            {"message": {"content": "Nothing on."}},
+        ]
+    )
+    agent = _make_agent(llm=OllamaClient(model="m", client=fake))
+    agent.session.call_tool = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(text="[]")])
+    )
+    assert await agent.process_message(42, "what's on?") == "Nothing on."
+
+    agent.llm = AnthropicClient(model="claude-test", api_key="test-key")
+    assert await agent.process_message(42, "and now?") == "hello from claude"
+
+    assert requests[0]["messages"] == [
+        {"role": "user", "content": "what's on?"},
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "tool_use", "id": "call_1", "name": "list_events", "input": {"days": 1}}
+            ],
+        },
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "[]"}],
+        },
+        {"role": "assistant", "content": [{"type": "text", "text": "Nothing on."}]},
+        {"role": "user", "content": "and now?"},
+    ]
