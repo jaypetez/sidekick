@@ -207,6 +207,11 @@ def secret_file_path() -> Path:
     return paths.config_dir() / "chronary_webhook.secret"
 
 
+def secret_owner_path() -> Path:
+    """Where ``register`` notes which webhook the stored secret belongs to."""
+    return paths.config_dir() / "chronary_webhook.id"
+
+
 def load_webhook_secret() -> str | None:
     """Signing secret: ``CHRONARY_WEBHOOK_SECRET`` env, else the secret file.
 

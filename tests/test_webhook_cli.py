@@ -180,6 +180,24 @@ def test_delete(env, monkeypatch):
     assert load_webhook_secret() is None
 
 
+def test_deleting_the_old_webhook_keeps_the_new_secret(env, monkeypatch, capsys):
+    from sidekick.webhooks import load_webhook_secret, secret_file_path, secret_owner_path
+
+    client = MagicMock()
+    client.webhooks.create.return_value = SimpleNamespace(id="wh_new", secret="whsec_new")
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_old")
+    assert _run(["register", "--url", URL, "--force"], client) == 0
+
+    assert _run(["delete"], client) == 0
+    client.webhooks.delete.assert_called_once_with("wh_old")
+    assert load_webhook_secret() == "whsec_new"
+    assert "CHRONARY_WEBHOOK_ID=wh_new" in capsys.readouterr().out
+
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_new")
+    assert _run(["delete"], client) == 0
+    assert not secret_file_path().exists() and not secret_owner_path().exists()
+
+
 def test_missing_api_key_exits(env, monkeypatch):
     monkeypatch.delenv("CHRONARY_API_KEY")
     with pytest.raises(SystemExit):
