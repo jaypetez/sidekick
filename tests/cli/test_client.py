@@ -72,6 +72,34 @@ def test_network_error_becomes_cli_error(monkeypatch):
     client.close()
 
 
+def test_write_timeout_says_the_request_may_still_be_running(make_client):
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with make_client(handler) as client:
+        with pytest.raises(CliError, match="may still be running") as exc_info:
+            client.post("/api/chat", json_body={"text": "hi"})
+        assert exc_info.value.code == "timeout"
+        # Nothing was started by a read, so nothing can still be running.
+        with pytest.raises(CliError) as exc_info:
+            client.get("/api/chat")
+        assert exc_info.value.code == "network_error"
+
+
+def test_csrf_timeout_does_not_claim_the_request_was_sent():
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/_csrf"
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    with ApiClient(base_url="http://test", token="") as client:
+        client._client = httpx.Client(
+            base_url="http://test", transport=httpx.MockTransport(handler)
+        )
+        with pytest.raises(CliError) as exc_info:
+            client.post("/api/chat", json_body={"text": "hi"})
+    assert exc_info.value.code == "network_error"
+
+
 def test_post_sends_json_body(make_client):
     captured = {}
 

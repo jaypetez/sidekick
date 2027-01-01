@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..client import ApiClient
+from ..client import LLM_TIMEOUT, ApiClient
 from ..format import emit_json, emit_kv, emit_text
 
 
@@ -57,7 +57,7 @@ def _set(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _test_llm(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.post("/api/settings/test-llm", json_body={})
+    data = client.post("/api/settings/test-llm", json_body={}, timeout=LLM_TIMEOUT)
     if args.json:
         emit_json(data)
         return

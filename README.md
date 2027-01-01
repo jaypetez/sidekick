@@ -286,7 +286,7 @@ sidekick-cli system config --group LLM
 sidekick-cli chat send "what's on tomorrow?"
 ```
 
-It talks to `http://127.0.0.1:$SIDEKICK_WEB_PORT` (override with `SIDEKICK_API_URL` or `--base-url`; add `--json` for raw output). When the dashboard requires auth, it sends `SIDEKICK_API_TOKEN` as a bearer token, falling back to `SIDEKICK_WEB_AUTH_TOKEN`. `sidekick-cli` reads these from the shell environment, not from `.env`. In Docker the container already has them, so the easiest way is:
+It talks to `http://127.0.0.1:$SIDEKICK_WEB_PORT` (override with `SIDEKICK_API_URL` or `--base-url`; add `--json` for raw output). `chat send` and `settings test-llm` wait up to 10 minutes for the reply, other commands 15 seconds; if a command that changes something times out, it may still finish on the server, so check before you retry. When the dashboard requires auth, it sends `SIDEKICK_API_TOKEN` as a bearer token, falling back to `SIDEKICK_WEB_AUTH_TOKEN`. `sidekick-cli` reads these from the shell environment, not from `.env`. In Docker the container already has them, so the easiest way is:
 
 ```bash
 docker compose exec sidekick sidekick-cli system status

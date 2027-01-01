@@ -34,6 +34,11 @@ def default_base_url() -> str:
     return f"http://127.0.0.1:{port}"
 
 
+DEFAULT_TIMEOUT = 15.0
+# For requests that wait on the LLM: a local model or a turn with several tool
+# calls can take minutes. Only reading waits this long; connecting does not.
+LLM_TIMEOUT = httpx.Timeout(DEFAULT_TIMEOUT, read=600.0)
+
 _SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
@@ -54,7 +59,7 @@ class ApiClient:
         self,
         *,
         base_url: str | None = None,
-        timeout: float = 15.0,
+        timeout: float = DEFAULT_TIMEOUT,
         token: str | None = None,
     ) -> None:
         self.base_url = (base_url or default_base_url()).rstrip("/")
@@ -96,19 +101,29 @@ class ApiClient:
         *,
         params: dict[str, Any] | None = None,
         json_body: Any = None,
+        timeout: httpx.Timeout | None = None,
     ) -> Any:
+        sent = False
         try:
             headers: dict[str, str] = {}
             if method.upper() not in _SAFE_METHODS and not self._token:
                 headers["X-CSRF-Token"] = self._csrf_token()
+            sent = True
             response = self._client.request(
                 method,
                 path,
                 params=params,
                 json=json_body if json_body is not None else None,
                 headers=headers,
+                timeout=timeout if timeout is not None else self._client.timeout,
             )
         except httpx.RequestError as exc:
+            if sent and isinstance(exc, httpx.ReadTimeout) and method.upper() not in _SAFE_METHODS:
+                raise CliError(
+                    "timeout",
+                    f"no reply yet from {self.base_url}{path}. The request may still be "
+                    "running on the server, so check the result before you retry.",
+                ) from exc
             raise CliError(
                 "network_error",
                 f"could not reach {self.base_url}{path}: {exc}",
@@ -138,8 +153,10 @@ class ApiClient:
     def get(self, path: str, *, params: dict[str, Any] | None = None) -> Any:
         return self.request("GET", path, params=params)
 
-    def post(self, path: str, *, json_body: Any = None) -> Any:
-        return self.request("POST", path, json_body=json_body)
+    def post(
+        self, path: str, *, json_body: Any = None, timeout: httpx.Timeout | None = None
+    ) -> Any:
+        return self.request("POST", path, json_body=json_body, timeout=timeout)
 
     def patch(self, path: str, *, json_body: Any = None) -> Any:
         return self.request("PATCH", path, json_body=json_body)
