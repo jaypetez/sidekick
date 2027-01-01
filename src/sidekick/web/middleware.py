@@ -203,8 +203,8 @@ async def auth_middleware(
     3. The request carries ``Authorization: Bearer <token>``. This keeps
        API clients, CLI scripts, and the test suite working unchanged.
 
-    For unauthenticated browser GETs (``Accept: text/html`` and no
-    ``Authorization`` header) we issue a 303 redirect to
+    For unauthenticated browser GETs (``Accept: text/html`` and no bearer
+    token; a reverse proxy may add its own ``Basic`` header) we issue a 303 redirect to
     ``/login?next=<original>`` so the user lands on a real form instead
     of a useless 401 page. Everything else (API clients, bad-Bearer
     requests) still gets the standard 401 + ``WWW-Authenticate``
@@ -223,13 +223,12 @@ async def auth_middleware(
     if is_session_authenticated(session):
         return await handler(request)
 
-    auth_header = request.headers.get("Authorization")
-    candidate = extract_bearer(auth_header)
+    candidate = extract_bearer(request.headers.get("Authorization"))
     if candidate and constant_time_equals(expected, candidate):
         return await handler(request)
 
     accepts_html = "text/html" in request.headers.get("Accept", "")
-    if request.method == "GET" and accepts_html and auth_header is None:
+    if request.method == "GET" and accepts_html and candidate is None:
         target = request.path_qs or "/"
         location = f"/login?next={_urlquote(target, safe='')}"
         raise web.HTTPSeeOther(location=location)

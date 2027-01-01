@@ -29,6 +29,17 @@ async def test_dashboard_accepts_valid_token(auth_client):
 
 
 @pytest.mark.asyncio
+async def test_browser_behind_a_basic_auth_proxy_gets_the_login_page(auth_client):
+    headers = {"Accept": "text/html", "Authorization": "Basic bWU6cHc="}
+    resp = await auth_client.get("/tasks", headers=headers, allow_redirects=False)
+    assert resp.status == 303
+    assert resp.headers["Location"] == "/login?next=/tasks"
+
+    headers["Authorization"] = "Bearer wrong"
+    assert (await auth_client.get("/tasks", headers=headers)).status == 401
+
+
+@pytest.mark.asyncio
 async def test_dashboard_rejects_wrong_token(auth_client):
     resp = await auth_client.get("/", headers={"Authorization": "Bearer wrong"})
     assert resp.status == 401
