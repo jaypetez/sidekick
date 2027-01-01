@@ -123,6 +123,8 @@ def _read_overlay(path: Path) -> dict[str, str]:
     A file that exists but doesn't parse is moved aside (and logged) rather
     than treated as empty, so the next save can't erase what was in it. If it
     can't be moved, :func:`_persist` tries again and refuses to overwrite it.
+    One that can't be read stays where it is (the cause may be temporary, or a
+    wrong owner) until a save would replace it, and is moved aside then.
     """
     global _unmoved_damage
     _unmoved_damage = None
@@ -131,7 +133,8 @@ def _read_overlay(path: Path) -> dict[str, str]:
         raw: Any = json.loads(path.read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return {}
-    except OSError:
+    except OSError as exc:
+        _unmoved_damage = f"cannot be read: {exc.strerror}"
         logger.exception("Cannot read %s; its saved settings are not in effect", path)
         return {}
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
@@ -140,7 +143,8 @@ def _read_overlay(path: Path) -> dict[str, str]:
     if not isinstance(raw, dict):
         _quarantine(path, f"expected a JSON object, got {type(raw).__name__}")
         return {}
-    return {str(k): str(v) for k, v in raw.items()}
+    # null means "not set"; str() would make it the text "None".
+    return {str(k): str(v) for k, v in raw.items() if v is not None}
 
 
 def _quarantine(path: Path, reason: str) -> None:
