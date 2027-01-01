@@ -627,7 +627,8 @@ def update_reminder(
     """Update an existing reminder (built-in or custom).
 
     ``run_at`` reschedules a custom reminder as one-off at that time.
-    ``hour``/``minute``/``day_of_week`` don't apply to a one-off reminder.
+    ``hour``/``minute``/``day_of_week`` don't apply to a one-off reminder,
+    and ``message``/``day_of_week`` don't apply to a built-in one.
 
     Returns ``{"status": ...}`` or ``{"error": ...}`` when the id is unknown.
     Raises ``ValueError`` for an invalid new schedule — validated *before*
@@ -639,6 +640,11 @@ def update_reminder(
     if reminder_id in BUILTIN_IDS:
         if run_at is not None:
             raise ValueError("Built-in reminders can't be made one-off")
+        if message or day_of_week:
+            raise ValueError(
+                f"The message and days of built-in reminder '{reminder_id}' can't be changed; "
+                "nothing was updated. Add a custom reminder for a different message or days"
+            )
         with _file_lock:
             return _update_builtin(scheduler, reminder_id, hour, minute, enabled, tz)
 
