@@ -45,7 +45,6 @@ async def test_create_calls_add_reminder_with_form_values(client, bot_data):
                 "hour": "17",
                 "minute": "30",
                 "day_of_week": "sun",
-                "chat_id": "-100123",
             },
             allow_redirects=False,
         )
@@ -53,12 +52,19 @@ async def test_create_calls_add_reminder_with_form_values(client, bot_data):
     assert resp.headers["Location"] == "/reminders"
     mock_add.assert_called_once()
     args = mock_add.call_args.args
-    # scheduler, agent, message, hour, minute, chat_id, day_of_week
+    # scheduler, agent, message, hour, minute, day_of_week
     assert args[2] == "prep lunches"
     assert args[3] == 17
     assert args[4] == 30
-    assert args[5] == -100123
-    assert args[6] == "sun"
+    assert args[5] == "sun"
+
+
+@pytest.mark.asyncio
+async def test_form_has_no_chat_id_field(client, bot_data):
+    """Reminders only go to REMINDER_CHAT_ID, so the form must not offer another chat."""
+    with patch("sidekick.web.handlers.reminders.get_all_reminders", return_value=[]):
+        resp = await client.get("/reminders")
+    assert 'name="chat_id"' not in await resp.text()
 
 
 @pytest.mark.asyncio

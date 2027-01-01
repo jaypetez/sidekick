@@ -41,9 +41,7 @@ async def test_create_reminder_validates_time(client):
 async def test_create_reminder_happy_path(client, monkeypatch):
     captured: dict = {}
 
-    def fake_add(
-        scheduler, agent, message, hour, minute, chat_id, day_of_week, interval=None, run_at=None
-    ):
+    def fake_add(scheduler, agent, message, hour, minute, day_of_week, interval=None, run_at=None):
         captured["message"] = message
         captured["hour"] = hour
         captured["minute"] = minute
@@ -59,6 +57,31 @@ async def test_create_reminder_happy_path(client, monkeypatch):
     payload = await resp.json()
     assert payload["data"]["id"] == "reminder_1"
     assert captured == {"message": "stretch", "hour": 9, "minute": 0, "day_of_week": "mon,fri"}
+
+
+@pytest.mark.asyncio
+async def test_create_reminder_refuses_chat_id(client, monkeypatch):
+    """It was stored but never used; a caller must not think it was honoured."""
+    monkeypatch.setattr(
+        "sidekick.services.reminders._add_reminder",
+        lambda *_a: pytest.fail("reminder was created"),
+    )
+    resp = await client.post(
+        "/api/reminders", json={"message": "stretch", "hour": 9, "minute": 0, "chat_id": 777}
+    )
+    assert resp.status == 400
+    payload = await resp.json()
+    assert payload["error"]["code"] == "invalid_field"
+    assert "REMINDER_CHAT_ID" in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_create_reminder_accepts_zero_chat_id_from_older_clis(client, monkeypatch):
+    monkeypatch.setattr("sidekick.services.reminders._add_reminder", lambda *_a: {"id": "r1"})
+    resp = await client.post(
+        "/api/reminders", json={"message": "stretch", "hour": 9, "minute": 0, "chat_id": 0}
+    )
+    assert resp.status == 201
 
 
 @pytest.mark.asyncio

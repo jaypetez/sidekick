@@ -76,7 +76,7 @@ def test_add_one_off_persists_resolved_time_and_schedules_job(tmp_reminders_file
     when = _local(timedelta(hours=2)).replace(second=0, microsecond=0, tzinfo=None)
 
     r = reminders.add_reminder(
-        scheduler, MagicMock(), "move the laundry", None, None, chat_id=1, run_at=when.isoformat()
+        scheduler, MagicMock(), "move the laundry", None, None, run_at=when.isoformat()
     )
 
     # Stored with its offset so a later TIMEZONE change can't move it.
@@ -92,27 +92,27 @@ def test_add_one_off_persists_resolved_time_and_schedules_job(tmp_reminders_file
 def test_add_past_one_off_saves_nothing(tmp_reminders_file, scheduler):
     with pytest.raises(ValueError, match="in the past"):
         reminders.add_reminder(
-            scheduler, MagicMock(), "too late", None, None, chat_id=1, run_at="2000-01-01T09:00"
+            scheduler, MagicMock(), "too late", None, None, run_at="2000-01-01T09:00"
         )
     assert not Path(tmp_reminders_file).exists()
     assert scheduler.get_jobs() == []
 
 
 def test_recurring_jobs_get_no_reminder_id(tmp_reminders_file, scheduler):
-    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0, chat_id=1)
+    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0)
     assert scheduler.get_job(r["id"]).kwargs == {}
 
 
 def test_update_one_off_rejects_hour_minute(tmp_reminders_file, scheduler):
     r = reminders.add_reminder(
-        scheduler, MagicMock(), "x", None, None, 1, run_at=_local(timedelta(hours=1)).isoformat()
+        scheduler, MagicMock(), "x", None, None, run_at=_local(timedelta(hours=1)).isoformat()
     )
     with pytest.raises(ValueError, match="run_at"):
         reminders.update_reminder(scheduler, MagicMock(), r["id"], hour=10)
 
 
 def test_update_run_at_reschedules(tmp_reminders_file, scheduler):
-    r = reminders.add_reminder(scheduler, MagicMock(), "x", 9, 0, 1)
+    r = reminders.add_reminder(scheduler, MagicMock(), "x", 9, 0)
     later = _local(timedelta(days=1)).replace(microsecond=0)
 
     reminders.update_reminder(scheduler, MagicMock(), r["id"], run_at=later.isoformat())
@@ -133,7 +133,7 @@ def test_builtin_cannot_become_one_off(scheduler):
 
 def test_listing_shows_one_off_type(tmp_reminders_file, scheduler):
     reminders.add_reminder(
-        scheduler, MagicMock(), "x", None, None, 1, run_at=_local(timedelta(hours=1)).isoformat()
+        scheduler, MagicMock(), "x", None, None, run_at=_local(timedelta(hours=1)).isoformat()
     )
     assert [r["type"] for r in reminders.get_all_reminders(scheduler)] == ["once"]
 
@@ -197,9 +197,7 @@ async def test_reschedule_during_delivery_survives(tmp_reminders_file, monkeypat
     sched.start()
     try:
         soon = _local(timedelta(milliseconds=200))
-        r = reminders.add_reminder(
-            sched, agent, "laundry", None, None, chat_id=1, run_at=soon.isoformat()
-        )
+        r = reminders.add_reminder(sched, agent, "laundry", None, None, run_at=soon.isoformat())
         await asyncio.wait_for(started.wait(), 5)
 
         later = _local(timedelta(days=1)).isoformat()
@@ -240,7 +238,7 @@ async def test_reschedule_that_comes_due_during_delivery_is_sent(tmp_reminders_f
     sched.start()
     try:
         soon = _local(timedelta(milliseconds=200)).isoformat()
-        r = reminders.add_reminder(sched, agent, "laundry", None, None, chat_id=1, run_at=soon)
+        r = reminders.add_reminder(sched, agent, "laundry", None, None, run_at=soon)
         await asyncio.wait_for(first_started.wait(), 5)
 
         again = _local(timedelta(milliseconds=200)).isoformat()
@@ -257,7 +255,7 @@ async def test_reschedule_that_comes_due_during_delivery_is_sent(tmp_reminders_f
 
 
 def test_recurring_reminders_do_not_overlap(tmp_reminders_file, scheduler):
-    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0, chat_id=1)
+    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0)
     assert scheduler.get_job(r["id"]).max_instances == 1
 
 

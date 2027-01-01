@@ -39,7 +39,7 @@ def _saved(path: str) -> list[dict]:
 def test_corrupt_file_is_quarantined_not_overwritten(tmp_reminders_file, scheduler):
     Path(tmp_reminders_file).write_text('[{"id": "reminder_old", "message": "kee')  # truncated
 
-    reminders.add_reminder(scheduler, MagicMock(), "new one", 9, 0, chat_id=1)
+    reminders.add_reminder(scheduler, MagicMock(), "new one", 9, 0)
 
     quarantined = list(Path(tmp_reminders_file).parent.glob("reminders.json.corrupt-*"))
     assert len(quarantined) == 1
@@ -94,8 +94,8 @@ def test_concurrent_adds_from_threads_are_not_lost(tmp_reminders_file, scheduler
 
 def test_ids_unique_within_the_same_second(tmp_reminders_file, scheduler):
     agent = MagicMock()
-    a = reminders.add_reminder(scheduler, agent, "8am", 8, 0, chat_id=1)
-    b = reminders.add_reminder(scheduler, agent, "5pm", 17, 0, chat_id=1)
+    a = reminders.add_reminder(scheduler, agent, "8am", 8, 0)
+    b = reminders.add_reminder(scheduler, agent, "5pm", 17, 0)
     assert a["id"] != b["id"]
     assert {j.id for j in scheduler.get_jobs()} == {a["id"], b["id"]}
 
@@ -107,7 +107,7 @@ def test_add_rejects_invalid_schedule_and_saves_nothing(
     tmp_reminders_file, scheduler, hour, minute, dow
 ):
     with pytest.raises(ValueError):
-        reminders.add_reminder(scheduler, MagicMock(), "x", hour, minute, 1, day_of_week=dow)
+        reminders.add_reminder(scheduler, MagicMock(), "x", hour, minute, day_of_week=dow)
     assert not Path(tmp_reminders_file).exists()
     assert scheduler.get_jobs() == []
 
@@ -135,7 +135,7 @@ def test_load_skips_out_of_range_entries(tmp_reminders_file, scheduler):
 def test_invalid_update_leaves_reminder_intact(tmp_reminders_file, scheduler):
     """Regression: the old code saved the change and removed the job *before*
     building the new trigger, so a bad hour deleted the reminder."""
-    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30, chat_id=1)
+    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30)
 
     with pytest.raises(ValueError):
         reminders.update_reminder(scheduler, MagicMock(), created["id"], hour=25)
@@ -145,14 +145,14 @@ def test_invalid_update_leaves_reminder_intact(tmp_reminders_file, scheduler):
 
 
 def test_update_reschedules_live_job(tmp_reminders_file, scheduler):
-    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30, chat_id=1)
+    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30)
     reminders.update_reminder(scheduler, MagicMock(), created["id"], hour=10)
     fields = {f.name: str(f) for f in scheduler.get_job(created["id"]).trigger.fields}
     assert fields["hour"] == "10"
 
 
 def test_update_disable_removes_job_but_keeps_entry(tmp_reminders_file, scheduler):
-    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30, chat_id=1)
+    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30)
     reminders.update_reminder(scheduler, MagicMock(), created["id"], enabled=False)
     assert scheduler.get_job(created["id"]) is None
     assert _saved(tmp_reminders_file)[0]["enabled"] is False
@@ -197,9 +197,7 @@ def test_weekly_reminder_can_go_back_to_daily(tmp_reminders_file, scheduler):
     """The tool schema tells the model to use 'mon-sun' for this."""
     from datetime import datetime, timedelta
 
-    created = reminders.add_reminder(
-        scheduler, MagicMock(), "standup", 9, 30, chat_id=1, day_of_week="mon"
-    )
+    created = reminders.add_reminder(scheduler, MagicMock(), "standup", 9, 30, day_of_week="mon")
     reminders.update_reminder(scheduler, MagicMock(), created["id"], day_of_week="mon-sun")
     trigger = scheduler.get_job(created["id"]).trigger
     first = trigger.get_next_fire_time(None, datetime.now(trigger.timezone))
@@ -212,7 +210,7 @@ def test_weekly_reminder_can_go_back_to_daily(tmp_reminders_file, scheduler):
 
 def test_remove_requires_exact_id(tmp_reminders_file, scheduler):
     """Regression: "a" used to fuzzy-match the first message containing "a"."""
-    created = reminders.add_reminder(scheduler, MagicMock(), "water the plants", 9, 0, chat_id=1)
+    created = reminders.add_reminder(scheduler, MagicMock(), "water the plants", 9, 0)
     result = reminders.remove_reminder(scheduler, "a")
     assert "error" in result
     assert len(_saved(tmp_reminders_file)) == 1

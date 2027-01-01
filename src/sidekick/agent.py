@@ -256,7 +256,6 @@ class SidekickAgent:
         mcp_session: McpConnection,
         scheduler: AsyncIOScheduler | None = None,
         bot: Bot | None = None,
-        reminder_chat_id: int | None = None,
         llm: LLMClient | None = None,
         memory_store: SQLiteMemoryStore | None = None,
     ) -> None:
@@ -275,7 +274,6 @@ class SidekickAgent:
         self.personality = _read_config().get("personality", "")
         self.scheduler = scheduler
         self.bot = bot
-        self.reminder_chat_id = reminder_chat_id
 
     @property
     def timezone(self) -> str:
@@ -553,8 +551,6 @@ class SidekickAgent:
         if not self.scheduler or not self.bot:
             return {"error": "Reminder system not available"}
 
-        chat_id = self.reminder_chat_id or 0
-
         if name == "list_reminders":
             return get_all_reminders(self.scheduler)
         elif name == "add_reminder":
@@ -567,7 +563,6 @@ class SidekickAgent:
                 message=args["message"],
                 hour=args.get("hour"),
                 minute=args.get("minute"),
-                chat_id=chat_id,
                 day_of_week=args.get("day_of_week"),
                 run_at=run_at,
             )

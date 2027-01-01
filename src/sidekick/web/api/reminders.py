@@ -52,7 +52,13 @@ async def create(request: web.Request) -> web.Response:
                 "invalid_field", "hour and minute must be integers (or give run_at)", status=400
             )
     day_of_week = body.get("day_of_week") or None
-    chat_id = int(body.get("chat_id") or 0)
+    # Older CLIs always send 0, so only a real value is refused.
+    if body.get("chat_id") not in (None, "", 0, "0"):
+        return error(
+            "invalid_field",
+            "chat_id is not supported: reminders are always sent to REMINDER_CHAT_ID",
+            status=400,
+        )
 
     try:
         result = await reminders_service.create(
@@ -61,7 +67,6 @@ async def create(request: web.Request) -> web.Response:
             message=message,
             hour=hour,
             minute=minute,
-            chat_id=chat_id,
             day_of_week=day_of_week,
             run_at=run_at,
         )
