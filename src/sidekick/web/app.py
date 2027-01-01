@@ -45,10 +45,10 @@ from .handlers import (
     webhooks as webhook_handlers,
 )
 from .middleware import (
+    add_security_headers,
     auth_middleware,
     csrf_middleware,
     host_check_middleware,
-    security_headers_middleware,
 )
 
 
@@ -151,7 +151,6 @@ def make_app(
     # middleware. CSRF stays between session and auth so it can validate
     # the login POST itself using the session-bound token.
     middlewares: list[Any] = [
-        security_headers_middleware,
         host_check_middleware,
         _no_cache_html_middleware,
         session_middleware(storage),
@@ -159,6 +158,7 @@ def make_app(
         auth_middleware,
     ]
     app = web.Application(middlewares=middlewares)
+    app.on_response_prepare.append(add_security_headers)
     app["bot_data"] = bot_data
     app["task_store"] = task_store if task_store is not None else SQLiteTaskStore()
     # Calendar provider is constructed lazily — ChronaryProvider's __init__
