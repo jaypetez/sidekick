@@ -21,6 +21,7 @@ Run:
 import asyncio
 import logging
 import os
+import signal
 import sys
 from datetime import UTC, datetime
 from typing import Any, TypeAlias
@@ -565,13 +566,35 @@ async def _run_slack(bot_data: dict[str, Any], agent: SidekickAgent) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _cancel_on_sigterm() -> None:
+    """Make SIGTERM cancel the current task, as ``asyncio.run`` does for SIGINT.
+
+    With no handler, SIGTERM (``docker stop``, systemd) is ignored when we are
+    PID 1 and kills the process without any cleanup otherwise. PTB installs its
+    own handlers in Telegram mode.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+
+    def _on_sigterm() -> None:
+        # A repeated signal must not interrupt the shutdown already under way.
+        if not task.cancelling():
+            task.cancel()
+
+    try:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _on_sigterm)
+    except NotImplementedError:
+        pass  # Windows event loops don't support signal handlers.
+
+
 async def _run_web_only() -> None:
     """Run Sidekick without Telegram. The web UI is the only chat surface."""
+    _cancel_on_sigterm()
     bot_data: dict[str, Any] = {}
     try:
         await _bootstrap_services(bot_data, bot=None)
-        # Block forever — services run as background tasks. Ctrl-C raises
-        # KeyboardInterrupt into asyncio.run() which surfaces as CancelledError.
+        # Block forever — services run as background tasks. Ctrl-C and SIGTERM
+        # both cancel this task, which surfaces as CancelledError.
         await asyncio.Event().wait()
     except asyncio.CancelledError:
         logger.info("Shutdown requested")
