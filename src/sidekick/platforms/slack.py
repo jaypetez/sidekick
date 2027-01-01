@@ -107,7 +107,7 @@ class SlackPlatform(ChatPlatform):
             raise RuntimeError("SlackPlatform.send_message called before start()")
         await self._app.client.chat_postMessage(
             channel=channel,
-            text=text,
+            text=_escape(text),
             mrkdwn=markdown,
         )
 
@@ -130,7 +130,7 @@ class SlackPlatform(ChatPlatform):
             if event.get("bot_id"):
                 return
 
-            text = event.get("text", "").strip()
+            text = _unescape(event.get("text", "")).strip()
             channel = event.get("channel", "")
             user = event.get("user", "")
             chat_id = f"{CHAT_ID_PREFIX}:{channel}"
@@ -180,7 +180,7 @@ class SlackPlatform(ChatPlatform):
                     )
                     reply = await handler(msg, args)
                     if reply:
-                        await say(text=reply, mrkdwn=True)
+                        await say(text=_escape(reply), mrkdwn=True)
                     return
 
             if self._default_handler is None:
@@ -193,7 +193,27 @@ class SlackPlatform(ChatPlatform):
                 logger.exception("Slack default handler raised for chat %s", chat_id)
                 reply = "Sorry, something went wrong. Please try again."
             if reply:
-                await say(text=reply, mrkdwn=True)
+                await say(text=_escape(reply), mrkdwn=True)
+
+
+def _unescape(text: str) -> str:
+    """Decode the three characters Slack escapes in message text.
+
+    Only ``&``, ``<`` and ``>`` are escaped, so ``html.unescape`` would decode
+    too much. ``&amp;`` goes last: a typed "&lt;" arrives as ``&amp;lt;`` and
+    must be decoded once, not twice.
+    """
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _escape(text: str) -> str:
+    """Escape outgoing text, so a reply can't ping anyone.
+
+    Replies can repeat what someone typed or stored, and a raw ``<!channel>``
+    or ``<@U123>`` in them is a live mention. Formatting such as ``*bold*`` is
+    unaffected, but ``<url|label>`` links show as typed.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _strip_prefix(chat_id: str) -> str:
