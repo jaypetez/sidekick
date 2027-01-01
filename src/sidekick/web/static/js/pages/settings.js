@@ -101,7 +101,7 @@ function renderSources(sources) {
     meta.replaceChildren();
     const badge = document.createElement("span");
     badge.className = `badge ${source}`;
-    badge.textContent = SOURCE_LABELS[source] || source;
+    badge.textContent = pendingReset.has(key) ? "resets on save" : SOURCE_LABELS[source] || source;
     badge.title =
       source === "override"
         ? "Set from this page (runtime.json); wins over .env"
@@ -217,7 +217,7 @@ for (const radio of form.querySelectorAll('input[name="LLM_PROVIDER"]')) {
   radio.addEventListener("change", syncProviderVisibility);
 }
 
-// Editing a field after pressing Reset means the user wants the new value.
+// Editing a field after pressing Reset or Clear means the user wants the new value.
 form.addEventListener("input", (event) => {
   const key = event.target && event.target.name;
   if (key && pendingReset.delete(key)) {
@@ -228,6 +228,12 @@ form.addEventListener("input", (event) => {
       field.placeholder = field.dataset.origPlaceholder;
       delete field.dataset.origPlaceholder;
     }
+    setStatus(status, "", "");
+  }
+  const secret = secretState.get(key);
+  if (secret && secret.clearRequested) {
+    secret.clearRequested = false;
+    event.target.placeholder = secret.set ? `set · ${secret.preview}` : "(unset)";
     setStatus(status, "", "");
   }
 });
