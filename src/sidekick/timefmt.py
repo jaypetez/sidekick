@@ -8,7 +8,7 @@ into "2:40 AM" in the morning summary.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -38,20 +38,32 @@ def clock(dt: datetime) -> str:
     return dt.strftime("%I:%M %p").lstrip("0")
 
 
+def _date_part(value: str) -> datetime | None:
+    """The date an ISO date or datetime is written with, ignoring any offset."""
+    try:
+        return datetime.strptime(value.split("T", 1)[0], "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
 def format_event_span(start: str, end: str | None, tz_name: str, *, all_day: bool = False) -> str:
     """Human-readable local span for a calendar row.
 
     ``Thu Nov 19, 6:40 PM - 9:40 PM``. When the end falls on another day it
-    gets its own date, and all-day or date-only events read as ``Thu Nov 19
-    (all day)``.
+    gets its own date. All-day or date-only events read as ``Thu Nov 19 (all
+    day)``, or ``Thu Nov 19 - Sat Nov 21 (all day)`` when they cover several
+    days: their ``end`` is exclusive, so the last day is the one before it.
     """
     start_dt = None if all_day else to_local(start, tz_name)
     if start_dt is None:
-        day = start.split("T", 1)[0]
-        try:
-            return datetime.strptime(day, "%Y-%m-%d").strftime("%a %b %d (all day)")
-        except ValueError:
+        first = _date_part(start)
+        if first is None:
             return start
+        text = first.strftime("%a %b %d")
+        end_day = _date_part(end) if end else None
+        if end_day is not None and end_day - first > timedelta(days=1):
+            text += f" - {(end_day - timedelta(days=1)).strftime('%a %b %d')}"
+        return f"{text} (all day)"
     text = f"{start_dt.strftime('%a %b %d')}, {clock(start_dt)}"
     end_dt = to_local(end, tz_name) if end else None
     if end_dt is not None:
