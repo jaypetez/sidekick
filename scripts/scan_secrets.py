@@ -75,6 +75,7 @@ FORBIDDEN_TRACKED = (
     "credentials.json",
     "token.json",
     "runtime.json",
+    "runtime.json.corrupt-*",
     "docker-compose.override.yml",
     "tunnel.env",
 )

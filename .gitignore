@@ -17,6 +17,8 @@ token.json
 .keyvault-*
 .kv-*.json
 auth.json
+runtime.json
+runtime.json.corrupt-*
 api-keys.json
 
 # Private key material

@@ -24,6 +24,7 @@ import os
 import re
 import stat
 import tempfile
+import time
 from pathlib import Path
 from threading import RLock
 from typing import Any, Final
@@ -100,21 +101,72 @@ _lock = RLock()
 # .env after this module is imported is still honored. use_path() pins it.
 _path: str | None = None
 _overlay: dict[str, str] | None = None  # lazy-loaded; None means "not yet read"
+# Why the file is damaged, while it still sits at its own path because moving it
+# aside failed. _persist() must not overwrite it.
+_unmoved_damage: str | None = None
 
 
 def _load() -> dict[str, str]:
     global _overlay
     with _lock:
         if _overlay is None:
-            try:
-                raw: Any = json.loads(Path(current_path()).read_text())
-                if isinstance(raw, dict):
-                    _overlay = {str(k): str(v) for k, v in raw.items() if isinstance(k, str)}
-                else:
-                    _overlay = {}
-            except (FileNotFoundError, json.JSONDecodeError, OSError):
-                _overlay = {}
+            _overlay = _read_overlay(Path(current_path()))
         return _overlay
+
+
+def _read_overlay(path: Path) -> dict[str, str]:
+    """Read the overrides in ``path``. Returns ``{}`` if it doesn't exist.
+
+    A file that exists but doesn't parse is moved aside (and logged) rather
+    than treated as empty, so the next save can't erase what was in it. If it
+    can't be moved, :func:`_persist` tries again and refuses to overwrite it.
+    """
+    global _unmoved_damage
+    _unmoved_damage = None
+    try:
+        # utf-8-sig: some editors add a BOM, which json.loads would reject.
+        raw: Any = json.loads(path.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        logger.exception("Cannot read %s; its saved settings are not in effect", path)
+        return {}
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        _quarantine(path, str(exc))
+        return {}
+    if not isinstance(raw, dict):
+        _quarantine(path, f"expected a JSON object, got {type(raw).__name__}")
+        return {}
+    return {str(k): str(v) for k, v in raw.items()}
+
+
+def _quarantine(path: Path, reason: str) -> None:
+    """Move a damaged file to ``<name>.corrupt-<ts>``, owner-only (it can hold API keys)."""
+    global _unmoved_damage
+    quarantine = path.with_name(f"{path.name}.corrupt-{int(time.time())}")
+    try:
+        os.chmod(path, stat.S_IRUSR | stat.S_IWUSR)
+    except OSError:
+        logger.debug("Could not chmod %s — non-POSIX filesystem?", path)
+    try:
+        path.replace(quarantine)
+    except FileNotFoundError:
+        _unmoved_damage = None  # someone else moved it; nothing left to protect
+        return
+    except OSError:
+        # Don't raise: every setting is read through here, including at startup.
+        _unmoved_damage = reason
+        logger.exception("%s is damaged (%s) and could not be moved aside", path, reason)
+        return
+    _unmoved_damage = None
+    # A running Sidekick never re-reads the file and would overwrite a repaired one.
+    logger.error(
+        "%s is damaged (%s), so its saved settings are not in effect. Moved it to %s. "
+        "To recover them, stop Sidekick, fix that file, move it back, then start Sidekick.",
+        path,
+        reason,
+        quarantine,
+    )
 
 
 def get(key: str, default: str | None = None) -> str | None:
@@ -286,8 +338,13 @@ def _persist(overlay: dict[str, str]) -> None:
     The file can hold API keys, so it is created 0600 (``mkstemp``) rather
     than written then chmod'd, and swapped in with ``os.replace`` so a crash
     mid-write can never leave a truncated file that would drop every override.
+    Raises ``OSError`` rather than overwrite a damaged file it can't move aside.
     """
     path = Path(current_path())
+    if _unmoved_damage is not None:
+        _quarantine(path, _unmoved_damage)
+        if _unmoved_damage is not None:
+            raise OSError(f"{path} is damaged and could not be moved aside; not overwriting it")
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".runtime-", suffix=".json", dir=path.parent)
     try:
