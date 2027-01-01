@@ -96,6 +96,46 @@ def test_tasks_delete_without_item_deletes_list(capsys):
     assert requests[0].url.path == "/api/tasks/Costco"
 
 
+@pytest.mark.parametrize(
+    ("argv", "path"),
+    [
+        (["tasks", "show", "Home/Garden"], "/api/tasks/Home%2FGarden"),
+        (["tasks", "add", "Home/Garden", "x"], "/api/tasks/Home%2FGarden/items"),
+        (["tasks", "complete", "A/B", "1/2 cup"], "/api/tasks/A%2FB/items/1%2F2%20cup/complete"),
+        (["tasks", "delete", "G/items/milk"], "/api/tasks/G%2Fitems%2Fmilk"),
+        (["tasks", "delete", "A/B", "--item", "1/2"], "/api/tasks/A%2FB/items/1%2F2"),
+        (["tasks", "delete", "G", "--item", "v1.5"], "/api/tasks/G/items/v1.5"),
+        (["tasks", "clear-completed", "A/B"], "/api/tasks/A%2FB/clear-completed"),
+        (["events", "rm", "a/b"], "/api/events/a%2Fb"),
+        (["reminders", "rm", "a/b"], "/api/reminders/a%2Fb"),
+    ],
+)
+def test_names_stay_one_path_segment(argv, path):
+    code, requests = _run(argv, response_data={"name": "x", "items": []})
+    assert code == 0
+    assert requests[0].url.raw_path.decode() == path
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["tasks", "show"],
+        ["tasks", "delete"],
+        # ".." could resolve to /api/tasks/G and delete the whole list.
+        ["tasks", "delete", "G", "--item"],
+        ["tasks", "complete", "G"],
+        ["events", "rm"],
+        ["reminders", "rm"],
+    ],
+)
+def test_relative_path_segments_are_refused(argv, name, capsys):
+    code, requests = _run([*argv, name], response_data={})
+    assert code == 1
+    assert requests == []
+    assert f'"{name}" can\'t be used' in capsys.readouterr().err
+
+
 def test_settings_get_renders_table(capsys):
     snapshot = {
         "LLM_PROVIDER": "anthropic",

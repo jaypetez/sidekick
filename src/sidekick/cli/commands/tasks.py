@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import argparse
 from typing import Any
-from urllib.parse import quote
 
-from ..client import ApiClient
+from ..client import ApiClient, path_segment
 from ..format import emit_json, emit_kv, emit_table, emit_text
 
 
@@ -49,7 +48,7 @@ def _list(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _show(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.get(f"/api/tasks/{quote(args.list_name)}")
+    data = client.get(f"/api/tasks/{path_segment(args.list_name)}")
     if args.json:
         emit_json(data)
         return
@@ -59,7 +58,7 @@ def _show(client: ApiClient, args: argparse.Namespace) -> None:
 
 def _add(client: ApiClient, args: argparse.Namespace) -> None:
     data = client.post(
-        f"/api/tasks/{quote(args.list_name)}/items", json_body={"titles": args.title}
+        f"/api/tasks/{path_segment(args.list_name)}/items", json_body={"titles": args.title}
     )
     if args.json:
         emit_json(data)
@@ -68,7 +67,9 @@ def _add(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _complete(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.post(f"/api/tasks/{quote(args.list_name)}/items/{quote(args.title)}/complete")
+    data = client.post(
+        f"/api/tasks/{path_segment(args.list_name)}/items/{path_segment(args.title)}/complete"
+    )
     if args.json:
         emit_json(data)
         return
@@ -77,9 +78,11 @@ def _complete(client: ApiClient, args: argparse.Namespace) -> None:
 
 def _delete(client: ApiClient, args: argparse.Namespace) -> None:
     if args.item:
-        data = client.delete(f"/api/tasks/{quote(args.list_name)}/items/{quote(args.item)}")
+        data = client.delete(
+            f"/api/tasks/{path_segment(args.list_name)}/items/{path_segment(args.item)}"
+        )
     else:
-        data = client.delete(f"/api/tasks/{quote(args.list_name)}")
+        data = client.delete(f"/api/tasks/{path_segment(args.list_name)}")
     if args.json:
         emit_json(data)
         return
@@ -87,7 +90,7 @@ def _delete(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _clear_completed(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.post(f"/api/tasks/{quote(args.list_name)}/clear-completed")
+    data = client.post(f"/api/tasks/{path_segment(args.list_name)}/clear-completed")
     if args.json:
         emit_json(data)
         return

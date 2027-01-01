@@ -5,9 +5,8 @@ from __future__ import annotations
 import argparse
 import sys
 from typing import Any
-from urllib.parse import quote
 
-from ..client import ApiClient
+from ..client import ApiClient, path_segment
 from ..format import emit_json, emit_kv, emit_table
 
 
@@ -60,7 +59,7 @@ def _add(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _rm(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.delete(f"/api/events/{quote(args.event_id)}")
+    data = client.delete(f"/api/events/{path_segment(args.event_id)}")
     if args.json:
         emit_json(data)
         return
