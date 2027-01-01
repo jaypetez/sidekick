@@ -9,6 +9,7 @@ dashboard is reachable at a public HTTPS URL (tunnel / reverse proxy)::
     # then set PRE_EVENT_SOURCE=webhook (settings page or .env)
     sidekick-webhook test
     sidekick-webhook status
+    sidekick-webhook update   # after changing PRE_EVENT_REMINDER_MINUTES
     sidekick-webhook delete
 
 Chronary refuses private / localhost destinations (the endpoint is
@@ -69,7 +70,8 @@ def cmd_register(client: Any, args: argparse.Namespace) -> int:
     if os.getenv("CHRONARY_WEBHOOK_ID", "").strip() and not args.force:
         print(
             "CHRONARY_WEBHOOK_ID is already set. Run `sidekick-webhook delete` first, "
-            "or pass --force to create another subscription."
+            "or pass --force to create another subscription. To change only the lead time, "
+            "run `sidekick-webhook update`."
         )
         return 2
 
@@ -109,6 +111,19 @@ def cmd_register(client: Any, args: argparse.Namespace) -> int:
             print("id, check CHRONARY_CALENDAR_ID, and run register again.")
             return 1
         print(f"Calendar {calendar_id}: default reminder set to {minutes} minutes.")
+    return 0
+
+
+def cmd_update(client: Any, _args: argparse.Namespace) -> int:
+    """Push the current lead time to the calendar; the subscription is untouched."""
+    calendar_id = _require_env("CHRONARY_CALENDAR_ID")
+    minutes = runtime_config.get_int("PRE_EVENT_REMINDER_MINUTES", 30) or 0
+    if minutes <= 0:
+        print("PRE_EVENT_REMINDER_MINUTES is 0: Sidekick ignores pre-event webhooks.")
+        print("Nothing to change in Chronary. Run this again after setting a lead time.")
+        return 0
+    client.calendars.update(calendar_id, default_reminders=[minutes])
+    print(f"Calendar {calendar_id}: default reminder set to {minutes} minutes.")
     return 0
 
 
@@ -173,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     reg = sub.add_parser("register", help="create the event.reminder subscription")
     reg.add_argument("--url", required=True, help=f"public https URL ending in {WEBHOOK_PATH}")
     reg.add_argument("--force", action="store_true", help="register even if one is configured")
+    sub.add_parser("update", help="apply PRE_EVENT_REMINDER_MINUTES to the Chronary calendar")
     sub.add_parser("status", help="show the subscription and recent deliveries")
     sub.add_parser("test", help="send a signed test event.reminder and report the result")
     sub.add_parser("delete", help="delete the subscription")
@@ -181,6 +197,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 COMMANDS: dict[str, Callable[[Any, argparse.Namespace], int]] = {
     "register": cmd_register,
+    "update": cmd_update,
     "status": cmd_status,
     "test": cmd_test,
     "delete": cmd_delete,

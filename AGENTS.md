@@ -87,7 +87,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 - `POST /webhooks/chronary` is in `web/auth.py::WEBHOOK_PATHS` (exact match), so it skips session/bearer auth, CSRF and the Host check — the HMAC signature (`chronary.webhook.verify_signature`, 300 s tolerance) is its only authentication. It returns 404 unless a secret is configured: `webhooks.load_webhook_secret()` reads `CHRONARY_WEBHOOK_SECRET`, else `$SIDEKICK_CONFIG_DIR/chronary_webhook.secret` (written 0600 by `register`; the CLI never prints it).
 - Flow: verify → ignore other event types and other calendars (subscriptions are org-wide) → `DeliveryLog` (SQLite `webhook_deliveries`, keyed by `X-Delivery-Id`) drops retries → ack → deliver to Telegram in a tracked background task, which retries temporary Telegram errors with backoff for up to 15 minutes, never past the event's start (Chronary won't resend an acknowledged delivery).
-- `sidekick-webhook register|status|test|delete` uses the Chronary SDK directly and sets the calendar's `default_reminders`. Chronary rejects non-public URLs, so live testing needs a tunnel.
+- `sidekick-webhook register|update|status|test|delete` uses the Chronary SDK directly. `register` and `update` set the calendar's `default_reminders`; `update` does only that. A lead time of 0 is enforced in the route (acknowledged, not sent, except test deliveries), not in Chronary. Chronary rejects non-public URLs, so live testing needs a tunnel.
 - Tests sign deliveries with `tests/webhook_helpers.py::signed()`.
 
 ### Web app (`web/`)

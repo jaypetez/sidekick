@@ -106,6 +106,29 @@ async def test_paused_by_the_user_acks_without_sending(hook_client, bot, bot_dat
 
 
 @pytest.mark.asyncio
+async def test_zero_lead_time_stops_webhook_reminders(hook_client, bot):
+    """0 turns reminders off live; a later non-zero value turns them back on."""
+    runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "0")
+    resp = await _post(hook_client, delivery_id="whd_off")
+    assert resp.status == 200  # acknowledged, so Chronary doesn't retry it
+    assert (await resp.json())["status"] == "disabled"
+    await _drain(hook_client)
+    bot.send_message.assert_not_awaited()
+
+    # `sidekick-webhook test` reports success, so its message has to arrive.
+    resp = await _post(hook_client, delivery_id="whd_test", test=True)
+    assert (await resp.json())["status"] == "accepted"
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
+    bot.send_message.reset_mock()
+
+    runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "20")
+    await _post(hook_client, delivery_id="whd_on")
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_unsigned_request_rejected(hook_client, bot):
     resp = await hook_client.post(WEBHOOK_PATH, json=reminder_payload())
     assert resp.status == 401
@@ -336,14 +359,20 @@ async def test_recurring_event_is_retried_until_this_occurrence(hook_client, bot
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("turned_off_by", ["pause", "lead time 0"])
 @pytest.mark.parametrize("is_test", [False, True])
-async def test_pausing_alerts_stops_a_waiting_retry(hook_client, bot, fast_retries, is_test):
-    async def fail_then_pause(**_):
+async def test_turning_alerts_off_stops_a_waiting_retry(
+    hook_client, bot, fast_retries, turned_off_by, is_test
+):
+    async def fail_then_turn_off(**_):
         bot.send_message.side_effect = None
-        runtime_config.set_builtin_paused("pre_event_check", True)
+        if turned_off_by == "pause":
+            runtime_config.set_builtin_paused("pre_event_check", True)
+        else:
+            runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "0")
         raise NetworkError("down")
 
-    bot.send_message.side_effect = fail_then_pause
+    bot.send_message.side_effect = fail_then_turn_off
     await _post(hook_client, _starting_in(minutes=30), test=is_test)
     await _drain(hook_client)
     assert bot.send_message.await_count == (2 if is_test else 1)
