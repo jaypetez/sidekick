@@ -81,14 +81,16 @@ def _llm_info(agent: Any | None) -> dict[str, Any]:
 
 
 def _slack_state(bot_data: dict[str, Any]) -> str:
-    """``running`` / ``starting`` / ``stopped`` / ``disabled``.
+    """``running`` / ``disconnected`` / ``starting`` / ``stopped`` / ``disabled``.
 
     ``slack_task`` (``bot._run_slack``) finishes as soon as the platform has
     started, so liveness comes from the platform's own connection task.
     """
     platform = bot_data.get("slack_platform")
     if platform is not None:
-        return "running" if getattr(platform, "is_running", False) else "stopped"
+        if not getattr(platform, "is_running", False):
+            return "stopped"
+        return "running" if getattr(platform, "is_connected", False) else "disconnected"
     if not slack_configured():
         return "disabled"
     task = bot_data.get("slack_task")
