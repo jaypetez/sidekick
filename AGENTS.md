@@ -98,7 +98,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 - Handlers live in `web/handlers/`. The calendar module is `calendar_routes.py` — don't rename it; `calendar.py` would shadow the stdlib.
 - Wrap sync provider calls with `sidekick.util.run_sync()` (`web/helpers.py` re-exports it) so they don't block the shared loop. Never call sync providers directly from a handler.
 - Jinja2 templates in `web/templates/`; htmx from a CDN with SRI in `base.html`. No build step.
-- `web/api/` is a sub-app mounted at `/api/` with a `{data, error}` envelope; the parent's middlewares still apply. Browser JS (`static/js/api.js`) sends `X-CSRF-Token` from the page's meta tag.
+- `web/api/` is a sub-app mounted at `/api/` with a `{data, error}` envelope; the parent's middlewares still apply, and `api_errors_middleware` gives their errors the same envelope. Browser JS (`static/js/api.js`) sends `X-CSRF-Token` from the page's meta tag.
 - `/system` (server-rendered), `/api/system` and `/api/config` all come from `services/system.py`, as do both health endpoints and `sidekick-cli system`.
 
 ### Settings, state files, services, CLI

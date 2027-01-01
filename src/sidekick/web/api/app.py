@@ -21,7 +21,7 @@ from . import reminders as reminders_routes
 from . import settings as settings_routes
 from . import system as system_routes
 from . import tasks as tasks_routes
-from .envelope import error
+from .envelope import error, from_http_error
 
 logger = logging.getLogger(__name__)
 
@@ -47,20 +47,7 @@ async def _envelope_errors(
         # 2xx/3xx redirects flow through unchanged; only error responses get rewrapped.
         if exc.status < 400:
             raise
-        code_map = {
-            400: "bad_request",
-            404: "not_found",
-            405: "method_not_allowed",
-            415: "unsupported_media_type",
-            500: "internal_error",
-            502: "bad_gateway",
-            503: "service_unavailable",
-        }
-        return error(
-            code_map.get(exc.status, f"http_{exc.status}"),
-            exc.reason or exc.__class__.__name__,
-            status=exc.status,
-        )
+        return from_http_error(exc)
     except json.JSONDecodeError as exc:
         return error("invalid_json", str(exc), status=400)
     except Exception as exc:  # noqa: BLE001

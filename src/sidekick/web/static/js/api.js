@@ -16,6 +16,12 @@ export class ApiError extends Error {
   }
 }
 
+// What to do about the two errors an open page runs into once its session ends.
+const HINTS = {
+  401: "You are signed out. Reload the page to sign in again.",
+  403: "This page is out of date. Reload it and try again.",
+};
+
 const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 let csrfToken = null;
 
@@ -60,7 +66,7 @@ export async function apiFetch(path, { method = "GET", body, headers = {} } = {}
 
   if (!response.ok || (payload && payload.error)) {
     const err = (payload && payload.error) || { code: `http_${response.status}`, message: response.statusText };
-    throw new ApiError(err.code, err.message, response.status);
+    throw new ApiError(err.code, HINTS[response.status] || err.message, response.status);
   }
   return payload.data;
 }

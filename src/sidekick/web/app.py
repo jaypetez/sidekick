@@ -46,6 +46,7 @@ from .handlers import (
 )
 from .middleware import (
     add_security_headers,
+    api_errors_middleware,
     auth_middleware,
     csrf_middleware,
     host_check_middleware,
@@ -148,14 +149,16 @@ def make_app(
     # path, so an entry later in the list runs *inside* an earlier one. We
     # need ``auth_middleware`` to be able to read the session cookie (to
     # honor a freshly-issued login), so it must sit *after* the session
-    # middleware. CSRF stays between session and auth so it can validate
-    # the login POST itself using the session-bound token.
+    # middleware. CSRF comes after auth, so an expired login or a wrong bearer
+    # token is reported as such; auth lets the login POST through, and CSRF
+    # then validates it using the session-bound token.
     middlewares: list[Any] = [
+        api_errors_middleware,
         host_check_middleware,
         _no_cache_html_middleware,
         session_middleware(storage),
-        csrf_middleware,
         auth_middleware,
+        csrf_middleware,
     ]
     app = web.Application(middlewares=middlewares)
     app.on_response_prepare.append(add_security_headers)
