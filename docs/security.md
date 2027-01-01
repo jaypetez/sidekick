@@ -148,7 +148,11 @@ login form on the internet.
 - **Scoped environment**: the subprocess receives only process basics
   (`PATH`, `HOME`, locale, temp dirs) plus what it needs for Chronary and
   SQLite: `CHRONARY_API_KEY`, `CHRONARY_AGENT_ID`, `CHRONARY_CALENDAR_ID`,
-  `TIMEZONE`, `SIDEKICK_DB_PATH` and `SIDEKICK_CONFIG_DIR`. The Anthropic
+  `TIMEZONE`, `SIDEKICK_DB_PATH`, `SIDEKICK_CONFIG_DIR`,
+  `SIDEKICK_RUNTIME_CONFIG` and `SIDEKICK_MEMORY_MAX`. It also gets the
+  network settings `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY`, `NO_PROXY`
+  (either case), `SSL_CERT_FILE` and `SSL_CERT_DIR`, so a password inside a
+  proxy URL is visible to it. The Anthropic
   key, Telegram and Slack tokens and the web auth token are _not_
   forwarded.
 

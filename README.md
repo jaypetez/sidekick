@@ -433,7 +433,7 @@ Sane defaults out of the box, but you own the host. Specifics worth knowing:
 - **Ollama's port is loopback-only.** The compose file binds the `ollama` service to `127.0.0.1:11434`, so a misconfigured firewall doesn't expose your model server to the network.
 - **`.env` should be `chmod 0600`.** It holds bot tokens, Chronary keys and Anthropic credentials.
 - **State files with secrets or schedules are written with mode `0600`**: `reminders.json`, `runtime.json` (which can hold an API key entered on the Settings page), `web_session.secret` and `chronary_webhook.secret`.
-- **The MCP subprocess gets a scoped environment**: only the Chronary credentials, the database and config paths, the timezone, and basic process variables such as `PATH`. Telegram, Slack, Anthropic and web-auth tokens are withheld.
+- **The MCP subprocess gets a scoped environment**: only the Chronary credentials, the database and config paths, the timezone, proxy and CA certificate settings, and basic process variables such as `PATH`. Telegram, Slack, Anthropic and web-auth tokens are withheld.
 - **Chat is rate-limited per user** on Telegram, Slack and web chat (`SIDEKICK_RATE_LIMIT_MAX` per `SIDEKICK_RATE_LIMIT_WINDOW_SECONDS`, default 10 per 60 s).
 - The full hardening guide is in [`docs/security.md`](docs/security.md).
 
