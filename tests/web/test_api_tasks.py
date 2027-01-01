@@ -106,6 +106,16 @@ async def test_clear_completed(tasks_client, task_store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path", ["/api/tasks/Costc/clear-completed", "/tasks/Costc/clear-completed"]
+)
+async def test_clear_completed_in_unknown_list_is_not_found(tasks_client, task_store, path):
+    task_store.clear_completed.return_value = {"error": "List 'Costc' not found"}
+    resp = await tasks_client.post(path, allow_redirects=False)
+    assert resp.status == 404
+
+
+@pytest.mark.asyncio
 async def test_delete_list(tasks_client, task_store):
     resp = await tasks_client.delete("/api/tasks/Costco")
     assert resp.status == 200
