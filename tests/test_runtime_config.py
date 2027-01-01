@@ -308,6 +308,37 @@ def test_damaged_file_that_cannot_be_moved_is_never_overwritten(
     assert json.loads(path.read_text()) == {"OLLAMA_MODEL": "new"}
 
 
+def test_unreadable_file_is_kept_when_settings_are_saved(isolated_runtime_config, monkeypatch):
+    """Copied as another user, say: reading fails, but the folder is writable."""
+    path = Path(isolated_runtime_config)
+    path.write_text('{"ANTHROPIC_API_KEY": "kept-aside"}')
+    real_read = Path.read_text
+
+    def _read(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return real_read(self, *args, **kwargs)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "read_text", _read)
+        runtime_config.reset_cache()
+        assert runtime_config.get("ANTHROPIC_API_KEY") != "kept-aside"
+        assert path.exists()  # left alone until a save needs the name
+        runtime_config.set_value("OLLAMA_MODEL", "new")
+
+    [kept] = path.parent.glob("runtime.json.corrupt-*")
+    assert json.loads(kept.read_text()) == {"ANTHROPIC_API_KEY": "kept-aside"}
+    assert json.loads(path.read_text()) == {"OLLAMA_MODEL": "new"}
+
+
+def test_null_means_not_set(isolated_runtime_config, monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "America/Denver")
+    Path(isolated_runtime_config).write_text('{"TIMEZONE": null, "LLM_PROVIDER": null}')
+    runtime_config.reset_cache()
+    assert runtime_config.timezone_name() == "America/Denver"
+    assert runtime_config.get("LLM_PROVIDER", "anthropic") != "None"
+
+
 def test_save_works_once_an_unmovable_damaged_file_is_gone(isolated_runtime_config, monkeypatch):
     path = Path(isolated_runtime_config)
     path.write_text("{")
