@@ -208,3 +208,14 @@ async def test_platform_tile_red_when_slack_dropped(client, bot_data, monkeypatc
     bot_data["slack_platform"] = platform
     body = await (await client.get("/system")).text()
     assert '<p class="status down">Stopped</p>' in body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/system", "/api/config"])
+async def test_malformed_ollama_port_does_not_break_page(client, monkeypatch, path):
+    monkeypatch.setenv("OLLAMA_BASE_URL", "http://user:hunter2@gpu-box:abc")
+    resp = await client.get(path)
+    assert resp.status == 200
+    body = await resp.text()
+    assert "***@gpu-box:abc" in body
+    assert "hunter2" not in body

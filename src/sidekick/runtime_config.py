@@ -27,6 +27,7 @@ import tempfile
 from pathlib import Path
 from threading import RLock
 from typing import Any, Final
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import paths
@@ -203,6 +204,16 @@ def validate(key: str, value: str) -> None:
             f"{key}: the user name and password are masked. Enter them again to change "
             "the URL (write a literal * as %2A)"
         )
+    elif key == "OLLAMA_BASE_URL":
+        # The scheme is optional, as it is for the Ollama client itself.
+        try:
+            _ = urlsplit(value if "://" in value else f"http://{value}").port
+        except ValueError:
+            # Not chained or echoed: the value may contain a password.
+            raise ConfigError(
+                "OLLAMA_BASE_URL is not a valid URL (check the host and port, and "
+                "percent-encode special characters in a user name or password)"
+            ) from None
     elif key == "LLM_PROVIDER" and value.lower() not in {"anthropic", "ollama"}:
         raise ConfigError("LLM_PROVIDER must be 'anthropic' or 'ollama'")
     elif key == "PRE_EVENT_SOURCE" and value.lower() not in PRE_EVENT_SOURCES:

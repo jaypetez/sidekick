@@ -234,3 +234,35 @@ def test_source_for_non_editable_key_reads_env(monkeypatch):
     assert runtime_config.source("SIDEKICK_WEB_PORT") == "env"
     monkeypatch.delenv("SIDEKICK_WEB_PORT")
     assert runtime_config.source("SIDEKICK_WEB_PORT") == "default"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://user:hunter2@gpu-box:abc",
+        "http://gpu-box:99999",
+        "gpu-box:abc",
+        "http://[::1",
+        "http://user:hunter2/x@gpu-box:11434",
+    ],
+)
+def test_ollama_base_url_rejects_malformed_url(url):
+    with pytest.raises(runtime_config.ConfigError) as excinfo:
+        runtime_config.set_value("OLLAMA_BASE_URL", url)
+    assert "hunter2" not in str(excinfo.value)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://localhost:11434",
+        "https://user:hunter2@gpu-box/ollama",
+        "gpu-box",
+        "gpu-box:11434",
+        "192.0.2.5:11434/",
+        "http://[::1]:11434",
+    ],
+)
+def test_ollama_base_url_accepts_what_the_client_accepts(url):
+    runtime_config.set_value("OLLAMA_BASE_URL", url)
+    assert runtime_config.get("OLLAMA_BASE_URL") == url
