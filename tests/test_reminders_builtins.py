@@ -743,3 +743,21 @@ def test_paused_state_is_not_exposed_as_a_setting():
     runtime_config.set_builtin_paused("morning_summary", True)
     assert runtime_config.builtin_paused("morning_summary")
     assert set(runtime_config.as_dict(redacted=True)) == runtime_config.EDITABLE_KEYS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bot", [None, MagicMock()], ids=["web-only", "no-chat-id"])
+async def test_saving_morning_time_needs_no_restart_when_builtins_are_inactive(monkeypatch, bot):
+    """A restart can't register the built-in jobs in these modes, so don't ask for one."""
+    from sidekick.services import settings as settings_service
+
+    monkeypatch.delenv("REMINDER_CHAT_ID", raising=False)
+    monkeypatch.delenv("PRE_EVENT_REMINDER_MINUTES", raising=False)
+    scheduler = reminders.setup_scheduler(bot, MagicMock())
+    try:
+        result = await settings_service.update(
+            {"MORNING_REMINDER_TIME": "06:45"}, scheduler=scheduler
+        )
+        assert result["restart_required"] == []
+    finally:
+        scheduler.shutdown(wait=False)

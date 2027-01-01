@@ -147,9 +147,10 @@ def apply_builtin_settings(
     Called after the settings page saves any of the ``changed`` keys so they
     apply without a restart. Jobs that don't read a changed key are left alone,
     and a job the user paused stays paused.
-    Returns the keys that could *not* be applied live (the job was never
-    registered at startup, e.g. minutes was 0 or REMINDER_CHAT_ID unset), so
-    the caller can tell the user a restart is needed.
+    Returns the keys that could *not* be applied live (the pre-event check
+    wasn't registered at startup because minutes was 0), so the caller can
+    tell the user a restart is needed. Without a bot or REMINDER_CHAT_ID no
+    built-in job exists and a restart wouldn't add one, so nothing is returned.
     """
     with _file_lock:
         if not _MORNING_KEYS.isdisjoint(changed):
@@ -180,7 +181,9 @@ def _sync_pre_event_check(scheduler: AsyncIOScheduler) -> list[str]:
     polling = _pre_event_polling()
     job = scheduler.get_job("pre_event_check")
     if job is None:
-        return ["PRE_EVENT_REMINDER_MINUTES"] if polling else []
+        # The morning job is registered whenever built-in reminders are active at all.
+        builtins_active = scheduler.get_job("morning_summary") is not None
+        return ["PRE_EVENT_REMINDER_MINUTES"] if polling and builtins_active else []
     if not polling or pre_event_paused():
         # Lead time 0, Chronary webhooks deliver pre-event reminders now, or
         # the user paused them.
