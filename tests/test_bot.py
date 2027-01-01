@@ -388,3 +388,64 @@ def test_main_redacts_uncaught_tracebacks(monkeypatch, capsys):
     err = capsys.readouterr().err
     assert "was rejected by the server." in err
     assert "not-a-real-token" not in err
+
+
+@pytest.mark.asyncio
+async def test_bootstrap_starts_web_when_llm_cannot_be_built(monkeypatch):
+    """A broken LLM config must not take down the dashboard that can fix it."""
+
+    from aiohttp.test_utils import TestClient, TestServer
+
+    from sidekick import runtime_config
+    from sidekick.services import settings as settings_service
+    from sidekick.services import system as system_service
+    from sidekick.web import make_app
+
+    bot_data: dict = {}
+
+    async def fake_mcp(params, session_ready, shutdown_event, data):
+        session = MagicMock()
+        session.list_tools = AsyncMock(return_value=SimpleNamespace(tools=[]))
+        data["mcp_session"] = session
+        session_ready.set()
+        await shutdown_event.wait()
+
+    async def fake_web(data):
+        return None
+
+    monkeypatch.setattr("sidekick.bot._run_mcp_subprocess", fake_mcp)
+    monkeypatch.setattr("sidekick.bot.setup_scheduler", MagicMock(return_value=MagicMock()))
+    monkeypatch.setattr("sidekick.bot.load_custom_reminders", MagicMock())
+    monkeypatch.setattr("sidekick.bot._run_web", fake_web)
+    for key in ("ANTHROPIC_API_KEY", "SLACK_BOT_TOKEN", "SLACK_APP_TOKEN"):
+        monkeypatch.delenv(key, raising=False)
+    runtime_config.set_value("LLM_PROVIDER", "anthropic")
+
+    await bot_module._bootstrap_services(bot_data, bot=None)
+
+    assert "web_task" in bot_data
+    agent = bot_data["agent"]
+    assert (await system_service.overview(bot_data))["llm"]["provider"] is None
+
+    app = make_app(bot_data=bot_data, task_store=MagicMock(), calendar_provider=MagicMock())
+    async with TestClient(TestServer(app)) as client:
+        csrf = (await (await client.get("/_csrf")).json())["csrf"]
+        resp = await client.post("/api/chat", json={"text": "hi"}, headers={"X-CSRF-Token": csrf})
+        assert resp.status == 502
+        assert "ANTHROPIC_API_KEY is not set" in (await resp.json())["error"]["message"]
+
+    # Telegram gets the reason too, not a generic "try again".
+    update = _make_update()
+    context = MagicMock()
+    context.bot_data = bot_data
+    context.bot.send_chat_action = AsyncMock()
+    await bot_module.handle_message(update, context)
+    assert "ANTHROPIC_API_KEY is not set" in update.message.reply_text.await_args.args[0]
+
+    # Fixing the setting brings chat back without a restart.
+    result = await settings_service.update({"ANTHROPIC_API_KEY": "sk-test"}, agent=agent)
+    assert result["llm_reloaded"] is True
+    assert type(agent.llm).__name__ == "AnthropicClient"
+
+    bot_data["shutdown_event"].set()
+    await bot_data["mcp_task"]

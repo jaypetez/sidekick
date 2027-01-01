@@ -205,8 +205,9 @@ form.addEventListener("submit", async (event) => {
     const summary =
       `Saved ${data.applied.length} change(s)` +
       (data.llm_reloaded ? " · LLM reloaded" : "") +
-      (restart.length ? ` · restart Sidekick to apply ${restart.join(", ")}` : "");
-    setStatus(status, "ok", summary);
+      (restart.length ? ` · restart Sidekick to apply ${restart.join(", ")}` : "") +
+      (data.llm_error ? ` · LLM not reloaded: ${data.llm_error}` : "");
+    setStatus(status, data.llm_error ? "error" : "ok", summary);
   } catch (err) {
     setStatus(status, "error", `Save failed: ${err.message}`);
   }

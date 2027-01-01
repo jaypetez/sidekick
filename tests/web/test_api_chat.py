@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from sidekick.llm import LLMUnavailableError
+
 
 @pytest.mark.asyncio
 async def test_history_returns_pairs(client, bot_data):
@@ -71,3 +73,15 @@ async def test_agent_error_is_redacted(client, bot_data):
     bot_data["agent"].process_message = AsyncMock(side_effect=RuntimeError("Bearer FAKEVALUE"))
     resp = await client.post("/api/chat", json={"text": "hi"})
     assert (await resp.json())["error"]["message"] == "Bearer [REDACTED]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("surface", ["api", "page"])
+async def test_missing_key_message_is_not_garbled_by_redaction(client, bot_data, surface):
+    message = "The LLM is not available: ANTHROPIC_API_KEY is not set"
+    bot_data["agent"].process_message = AsyncMock(side_effect=LLMUnavailableError(message))
+    if surface == "api":
+        resp = await client.post("/api/chat", json={"text": "hi"})
+    else:
+        resp = await client.post("/chat", data={"message": "hi"}, headers={"HX-Request": "true"})
+    assert message in await resp.text()

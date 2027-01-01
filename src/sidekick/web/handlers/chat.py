@@ -18,6 +18,7 @@ from typing import Any
 import aiohttp_jinja2
 from aiohttp import web
 
+from ...llm import LLMUnavailableError
 from ...logging_setup import redact_error
 from ...ratelimit import get_default_limiter
 from ..helpers import client_ip, run_sync
@@ -121,6 +122,9 @@ async def send(request: web.Request) -> web.Response:
 
     try:
         reply = await agent.process_message(CHAT_ID, text)
+    except LLMUnavailableError as exc:
+        # Sidekick's own message; redaction would garble "API_KEY is not set".
+        reply = f"Sorry, something went wrong: {exc}"
     except Exception as exc:
         logger.exception("Agent failed for web chat")
         reply = f"Sorry, something went wrong: {redact_error(exc)}"

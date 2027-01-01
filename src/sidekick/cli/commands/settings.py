@@ -21,7 +21,7 @@ def register(parent: argparse._SubParsersAction[Any]) -> None:
     s.add_argument("value", help='use an empty string ("") to clear the override')
     s.set_defaults(handler=_set)
 
-    t = sub.add_parser("test-llm", help="probe the current LLM config end-to-end")
+    t = sub.add_parser("test-llm", help="probe the saved LLM config end-to-end")
     t.set_defaults(handler=_test_llm)
 
 
@@ -53,6 +53,8 @@ def _set(client: ApiClient, args: argparse.Namespace) -> None:
     if data.get("llm_reloaded"):
         summary += " · LLM reloaded"
     emit_text(summary)
+    if data.get("llm_error"):
+        emit_text(f"Warning: the LLM was not reloaded: {data['llm_error']}")
     emit_kv(_flatten(data.get("settings", {})))
 
 

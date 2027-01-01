@@ -72,6 +72,25 @@ async def test_settings_update_triggers_llm_rebuild(client, bot_data, monkeypatc
 
 
 @pytest.mark.asyncio
+async def test_unusable_llm_config_is_saved_but_reported(client, bot_data, monkeypatch):
+    """No key for the chosen provider: keep the value and old client, but say so."""
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    old = bot_data["agent"].llm
+    resp = await client.patch("/api/settings", json={"LLM_PROVIDER": "anthropic"})
+    assert resp.status == 200
+    data = (await resp.json())["data"]
+    assert data["llm_reloaded"] is False
+    assert "ANTHROPIC_API_KEY is not set" in data["llm_error"]
+    assert runtime_config.get("LLM_PROVIDER") == "anthropic"
+    assert bot_data["agent"].llm is old
+
+    # Test LLM checks the saved config, not the old client that still works.
+    resp = await client.post("/api/settings/test-llm")
+    assert resp.status == 502
+    assert "ANTHROPIC_API_KEY is not set" in (await resp.json())["error"]["message"]
+
+
+@pytest.mark.asyncio
 async def test_settings_update_requires_json_object(client):
     resp = await client.patch(
         "/api/settings", data="just a string", headers={"Content-Type": "application/json"}
@@ -110,7 +129,7 @@ async def test_personality_update_calls_agent(client, bot_data):
 
 @pytest.mark.asyncio
 async def test_test_llm_returns_probe_result(client, bot_data, monkeypatch):
-    async def fake_probe(agent, *, prompt="..."):
+    async def fake_probe(*, prompt="..."):
         return {"ok": True, "reply": "OK", "model": "test", "provider": "T"}
 
     monkeypatch.setattr("sidekick.web.api.settings.llm_service.probe", fake_probe)
@@ -122,7 +141,7 @@ async def test_test_llm_returns_probe_result(client, bot_data, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_test_llm_returns_502_on_probe_failure(client, monkeypatch):
-    async def fake_probe(agent, *, prompt="..."):
+    async def fake_probe(*, prompt="..."):
         return {"ok": False, "error": "boom"}
 
     monkeypatch.setattr("sidekick.web.api.settings.llm_service.probe", fake_probe)

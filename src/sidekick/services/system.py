@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from .. import __version__, config_catalog, paths, runtime_config
+from ..llm import UnavailableClient
 from ..logging_setup import mask_url_credentials
 from ..util import is_loopback_host, run_sync, slack_configured, web_auth_token, web_bind
 from ..webhooks import load_webhook_secret
@@ -65,7 +66,7 @@ async def status(
 def _llm_info(agent: Any | None) -> dict[str, Any]:
     """The LLM the agent is *actually* using (not just what config says)."""
     llm = getattr(agent, "llm", None) if agent is not None else None
-    if llm is None:
+    if llm is None or isinstance(llm, UnavailableClient):
         return {"provider": None, "model": None}
     cls = type(llm).__name__
     model = getattr(llm, "model", None)

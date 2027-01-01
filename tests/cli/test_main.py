@@ -129,6 +129,21 @@ def test_settings_set_sends_patch_body(capsys):
     assert "Saved" in out and "LLM reloaded" in out
 
 
+def test_settings_set_warns_when_llm_not_reloaded(capsys):
+    code, _ = _run(
+        ["settings", "set", "LLM_PROVIDER", "anthropic"],
+        response_data={
+            "applied": ["LLM_PROVIDER"],
+            "llm_reloaded": False,
+            "llm_error": "ANTHROPIC_API_KEY is not set",
+            "settings": {},
+        },
+    )
+    assert code == 0  # the value was saved
+    out = capsys.readouterr().out
+    assert "not reloaded: ANTHROPIC_API_KEY is not set" in out
+
+
 def test_chat_send_prints_assistant_reply(capsys):
     code, _ = _run(
         ["chat", "send", "hi"],

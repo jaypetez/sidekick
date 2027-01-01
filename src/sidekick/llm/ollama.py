@@ -28,7 +28,7 @@ from typing import Any
 
 from .. import runtime_config
 from ..logging_setup import mask_url_credentials
-from .base import LLMClient
+from .base import LLMClient, LLMConfigError
 
 logger = logging.getLogger(__name__)
 
@@ -106,7 +106,7 @@ class OllamaClient(LLMClient):
                 self._client = ollama.AsyncClient(host=self._base_url)
             except (ValueError, httpx.InvalidURL):
                 # Not chained: a URL parsing error can quote part of a password.
-                raise RuntimeError(
+                raise LLMConfigError(
                     f"OLLAMA_BASE_URL is not a valid URL: {mask_url_credentials(self._base_url)}"
                 ) from None
         return self._client

@@ -9,7 +9,7 @@ from typing import Any
 import anthropic
 
 from .. import runtime_config
-from .base import LLMClient
+from .base import LLMClient, LLMConfigError
 
 
 class AnthropicClient(LLMClient):
@@ -17,8 +17,8 @@ class AnthropicClient(LLMClient):
         self.model = model or runtime_config.get("CLAUDE_MODEL") or "claude-haiku-4-5-20251001"
         resolved_key = api_key or runtime_config.get("ANTHROPIC_API_KEY")
         if not resolved_key:
-            raise RuntimeError(
-                "ANTHROPIC_API_KEY is not set — set it in your environment "
+            raise LLMConfigError(
+                "ANTHROPIC_API_KEY is not set — set it on the Settings page or in your environment, "
                 "or switch to a local model with LLM_PROVIDER=ollama."
             )
         self._client = anthropic.AsyncAnthropic(api_key=resolved_key)

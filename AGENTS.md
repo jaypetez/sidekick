@@ -54,7 +54,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 1. Spawn the MCP subprocess and wait up to 15 s for `session_ready`.
 2. `reminders.setup_scheduler()` — registers built-in jobs and starts the scheduler.
-3. Create `SidekickAgent` (calls `llm.build_llm_client()`), then `agent.load_tools()`.
+3. Build the LLM client and create `SidekickAgent`, then `agent.load_tools()`. `build_llm_client()` raises only `LLMConfigError`, whose message is safe to show (SDK errors can quote a password from a URL). If the client can't be built, `llm.UnavailableClient` stands in: startup continues so the Settings page works, and chats raise `LLMUnavailableError` with the reason.
 4. `load_custom_reminders(scheduler, agent)` — after the agent exists.
 5. Start Slack if configured; start the web app unless `SIDEKICK_WEB_ENABLED` is false — but web-only mode forces it on.
 
@@ -106,7 +106,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 - **State files** come from `paths.py` (`config_dir()`, `db_path()`, `reminders_file()`, `personality_file()`): the per-file env var wins, else `$SIDEKICK_CONFIG_DIR/<name>`. If the new location is missing but `~/.config/sidekick/<name>` exists, the legacy file is used with a warning. **Never hard-code `~/.config/sidekick`.**
 - **Settings** go through `runtime_config.get()` / `timezone_name()`, **not** `os.getenv` — `runtime_config` layers editable overrides (`EDITABLE_KEYS`) from `runtime.json` over the environment, so `os.getenv` silently ignores settings-page edits. `validate()` gates writes; `SECRET_KEYS` are redacted; `URL_KEYS` have embedded credentials masked, and `validate()` rejects a value that still contains the mask; `RESTART_REQUIRED_KEYS` is currently `{"TIMEZONE"}`.
 - **Every env var must be catalogued.** `config_catalog.py::CATALOG` is the single source of truth (group, label, default, secret). `tests/test_config_catalog.py` scans `src/` and fails on any uncatalogued `os.getenv("X")` / `runtime_config.get("X")`. Also add operator-facing vars to `.env.example`. Secrets are never returned by the System page or `/api/config`, not even a preview.
-- `services/` holds framework-free business logic shared by HTML handlers, `/api`, and the CLI. `services/settings.update()` validates a whole batch, rebuilds the LLM client for LLM keys, re-applies built-in reminder jobs, and reports `restart_required`.
+- `services/` holds framework-free business logic shared by HTML handlers, `/api`, and the CLI. `services/settings.update()` validates a whole batch, rebuilds the LLM client for LLM keys (a failed rebuild keeps the saved value and the old client, and is reported as `llm_error`), re-applies built-in reminder jobs, and reports `restart_required`.
 - `cli/` is `sidekick-cli`, a sync httpx client over `/api`. It sends `SIDEKICK_API_TOKEN` (falling back to `SIDEKICK_WEB_AUTH_TOKEN`) as a bearer, otherwise fetches `/_csrf` first.
 
 ### Other modules

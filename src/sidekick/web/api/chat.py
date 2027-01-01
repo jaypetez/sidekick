@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...llm import LLMUnavailableError
 from ...logging_setup import redact_error
 from ...services import chat as chat_service
 from .envelope import error, ok
@@ -39,6 +40,9 @@ async def send(request: web.Request) -> web.Response:
     chat_id = str(body.get("chat_id") or chat_service.DEFAULT_CHAT_ID)
     try:
         reply = await chat_service.send(agent, text, chat_id=chat_id)
+    except LLMUnavailableError as exc:
+        # Sidekick's own message; redaction would garble "API_KEY is not set".
+        return error("agent_error", str(exc), status=502)
     except Exception as exc:
         logger.exception("agent send failed")
         return error("agent_error", redact_error(exc), status=502)

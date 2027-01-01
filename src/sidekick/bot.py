@@ -50,6 +50,13 @@ from .allowlist import (  # noqa: E402
     parse_int_csv,
     warn_if_empty,
 )
+from .llm import (  # noqa: E402
+    LLMClient,
+    LLMConfigError,
+    LLMUnavailableError,
+    UnavailableClient,
+    build_llm_client,
+)
 from .logging_setup import (  # noqa: E402
     install_redacting_excepthook,
     install_redaction_filter,
@@ -270,6 +277,9 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     try:
         reply = await agent.process_message(chat_id, user_text)
+    except LLMUnavailableError as exc:
+        await update.message.reply_text(str(exc))
+        return
     except Exception:
         logger.exception("Agent error for chat %d", chat_id)
         await update.message.reply_text("Sorry, something went wrong. Please try again.")
@@ -355,12 +365,22 @@ async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None
     scheduler = setup_scheduler(bot, mcp_session)
     bot_data["scheduler"] = scheduler
 
+    llm: LLMClient
+    try:
+        llm = build_llm_client()
+    except LLMConfigError as exc:
+        # Keep going: the Settings page is where this gets fixed, and exiting
+        # would take it down too.
+        logger.exception("LLM client could not be built; chat is off until the settings are fixed")
+        llm = UnavailableClient(str(exc))
+
     reminder_chat_id = os.getenv("REMINDER_CHAT_ID")
     agent = SidekickAgent(
         mcp_session,
         scheduler=scheduler,
         bot=bot,
         reminder_chat_id=int(reminder_chat_id) if reminder_chat_id else None,
+        llm=llm,
     )
     await agent.load_tools()
     bot_data["agent"] = agent
@@ -546,6 +566,8 @@ async def _run_slack(bot_data: dict[str, Any], agent: SidekickAgent) -> None:
     async def slack_default(msg: IncomingMessage) -> str | None:
         try:
             return await agent.process_message(msg.chat_id, msg.text)
+        except LLMUnavailableError as exc:
+            return str(exc)
         except Exception:
             logger.exception("Slack agent error for chat %s", msg.chat_id)
             return "Sorry, something went wrong. Please try again."
