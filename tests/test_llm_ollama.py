@@ -6,7 +6,7 @@ keeping agent.py's tool-use loop functional.
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -251,3 +251,38 @@ async def test_other_setup_errors_keep_their_own_message():
         pytest.raises(ImportError, match="socksio"),
     ):
         await llm.chat(system="x", messages=[], tools=[])
+
+
+@pytest.mark.parametrize(
+    ("message", "done_reason", "expected"),
+    [
+        ({"content": "1. apples 2. pe"}, "length", "max_tokens"),
+        ({"content": ""}, "length", "max_tokens"),  # thinking used the whole limit
+        ({"content": "All done."}, "stop", "end_turn"),
+        (
+            {"content": "", "tool_calls": [{"function": {"name": "f", "arguments": {}}}]},
+            "length",
+            "tool_use",
+        ),
+    ],
+)
+def test_response_maps_done_reason(message, done_reason, expected):
+    import ollama
+
+    raw = {"message": {"role": "assistant", **message}, "done_reason": done_reason}
+    assert _response_ollama_to_anthropic(raw).stop_reason == expected
+    assert _response_ollama_to_anthropic(ollama.ChatResponse(**raw)).stop_reason == expected
+
+
+@pytest.mark.asyncio
+async def test_truncated_reply_tells_the_user():
+    from sidekick.agent import SidekickAgent
+
+    fake = MagicMock()
+    fake.chat = AsyncMock(
+        return_value={"message": {"content": "1. apples 2. pe"}, "done_reason": "length"}
+    )
+    agent = SidekickAgent(mcp_session=MagicMock(), llm=OllamaClient(model="m", client=fake))
+    reply = await agent.process_message(42, "list fruit")
+    assert reply.startswith("1. apples 2. pe")
+    assert "cut off" in reply

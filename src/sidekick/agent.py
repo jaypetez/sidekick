@@ -55,6 +55,9 @@ messages and ask what they mean."""
 # history never holds an empty assistant message.
 NO_RESPONSE = "(no response)"
 
+# Ends a reply that hit the output limit; the whole reply if no text came first.
+CUT_OFF_NOTE = "(My reply was cut off — ask me to continue.)"
+
 # Tools whose effects are irreversible. Currently used as documentation +
 # soft signal for log review; future work may add confirmation gating.
 # See docs/security.md ("Known limitations").
@@ -471,7 +474,7 @@ class SidekickAgent:
             text = self._extract_text(response.content)
             logger.warning("LLM stopped with stop_reason=%s", response.stop_reason)
             if response.stop_reason == "max_tokens":
-                text = (text + "\n\n(My reply was cut off — ask me to continue.)").strip()
+                text = f"{text}\n\n{CUT_OFF_NOTE}".strip()
             text = text or NO_RESPONSE
             history.append({"role": "assistant", "content": text})
             return text

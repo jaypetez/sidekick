@@ -229,7 +229,19 @@ def _response_ollama_to_anthropic(response: Any) -> SimpleNamespace:
             )
         )
 
-    stop_reason = "tool_use" if tool_calls else "end_turn"
+    done_reason = (
+        response.get("done_reason")
+        if isinstance(response, dict)
+        else getattr(response, "done_reason", None)
+    )
+    if tool_calls:
+        # Ollama only reports calls it parsed completely, so run them even if
+        # the text around them was cut off.
+        stop_reason = "tool_use"
+    elif done_reason == "length":
+        stop_reason = "max_tokens"  # hit num_predict (or the context size)
+    else:
+        stop_reason = "end_turn"
     return SimpleNamespace(stop_reason=stop_reason, content=blocks)
 
 
