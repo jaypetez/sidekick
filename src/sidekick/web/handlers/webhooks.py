@@ -10,7 +10,8 @@ doesn't exist on installs that haven't opted in.
 Delivery to Telegram happens in a background task so we can acknowledge
 inside Chronary's 10-second window regardless of Telegram latency. The
 delivery id is recorded *before* acknowledging, so a Chronary retry of the
-same delivery is a no-op even across a restart.
+same delivery is a no-op even across a restart. That also means Chronary
+won't resend it, so the task itself retries temporary Telegram errors.
 """
 
 from __future__ import annotations
@@ -18,10 +19,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from aiohttp import web
 from chronary import SignatureVerificationError
+from telegram.error import BadRequest, NetworkError, RetryAfter
 
 from ... import runtime_config
 from ...telegram_format import send_markdown_v2
@@ -40,6 +43,12 @@ logger = logging.getLogger(__name__)
 
 WEBHOOK_LOG_KEY = "webhook_log"
 WEBHOOK_TASKS_KEY = "webhook_tasks"
+
+# A failed Telegram send is retried after 2 s, doubling up to a minute, for
+# this long at most and never past the start of the event.
+RETRY_FIRST_DELAY_SECONDS = 2.0
+RETRY_MAX_DELAY_SECONDS = 60.0
+RETRY_WINDOW_SECONDS = 15 * 60
 
 
 def _delivery_log(app: web.Application) -> DeliveryLog:
@@ -109,6 +118,46 @@ async def _deliver(bot_data: dict[str, Any], notice: ReminderNotice) -> None:
             "no Telegram bot (web-only mode)" if bot is None else "REMINDER_CHAT_ID unset",
         )
         return
-    v2, plain = format_reminder(notice, runtime_config.timezone_name())
-    await send_markdown_v2(bot, int(chat_id), v2, plain_text=plain)
+    deadline = min(notice.start_time, datetime.now(UTC) + timedelta(seconds=RETRY_WINDOW_SECONDS))
+    delay = RETRY_FIRST_DELAY_SECONDS
+    while True:
+        # Formatted on every attempt: the wording can depend on the time.
+        v2, plain = format_reminder(notice, runtime_config.timezone_name())
+        try:
+            await send_markdown_v2(bot, int(chat_id), v2, plain_text=plain)
+            break
+        except BadRequest:
+            raise  # a NetworkError subclass, but resending won't help
+        except (NetworkError, RetryAfter) as exc:
+            wait = delay
+            if isinstance(exc, RetryAfter):
+                wait = max(wait, _retry_after_seconds(exc))
+            if datetime.now(UTC) + timedelta(seconds=wait) >= deadline:
+                logger.error("Giving up on reminder for event %s: %s", notice.event_id, exc)
+                return
+            logger.warning(
+                "Reminder for event %s not sent (%s); retrying in %.0f s",
+                notice.event_id,
+                exc,
+                wait,
+            )
+        await asyncio.sleep(wait)
+        delay = min(delay * 2, RETRY_MAX_DELAY_SECONDS)
     logger.info("Delivered Chronary reminder for event %s", notice.event_id)
+
+
+def _retry_after_seconds(exc: RetryAfter) -> float:
+    """PTB returns seconds, or a timedelta (opt-in now, the default later)."""
+    value = exc.retry_after
+    return value.total_seconds() if isinstance(value, timedelta) else float(value)
+
+
+async def cancel_deliveries(app: web.Application) -> None:
+    """App cleanup: don't leave a retry sleeping past the end of the loop."""
+    tasks = list(app.get(WEBHOOK_TASKS_KEY) or ())
+    if not tasks:
+        return
+    logger.warning("Shutting down with %d reminder(s) not delivered", len(tasks))
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)

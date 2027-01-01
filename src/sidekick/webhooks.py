@@ -128,12 +128,14 @@ def parse_reminder(
     event_id = data.get("event_id")
     if not isinstance(event_id, str) or not event_id:
         raise InvalidPayload("event_id missing")
-    start_time = _parse_time(data.get("start_time"))
+    occurrence = data.get("occurrence_start")
+    # For a recurring event the docs don't say whether start_time is this
+    # occurrence or the start of the series; occurrence_start is unambiguous.
+    start_time = _parse_time(occurrence or data.get("start_time"))
     minutes = data.get("reminder_minutes")
     reminder_minutes = (
         minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None
     )
-    occurrence = data.get("occurrence_start")
 
     # Present and signed: verify_signature rejects a delivery without it.
     delivery_id = _header(headers, "X-Delivery-Id") or ""

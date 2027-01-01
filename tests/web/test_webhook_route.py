@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
 import pytest_asyncio
+from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter
 
 from sidekick.web import make_app
+from sidekick.web.handlers import webhooks as handler
 from sidekick.web.handlers.webhooks import WEBHOOK_TASKS_KEY
 from sidekick.webhooks import WEBHOOK_PATH, DeliveryLog
 
@@ -184,3 +187,100 @@ async def test_secret_file_fallback(aiohttp_client, bot_data, bot, monkeypatch, 
     await _drain(client)
     assert resp.status == 200
     bot.send_message.assert_awaited_once()
+
+
+# --- retrying a failed Telegram send ---------------------------------------------
+
+
+def _starting_in(**delta):
+    return reminder_payload(start_time=(datetime.now(UTC) + timedelta(**delta)).isoformat())
+
+
+@pytest.fixture
+def fast_retries(monkeypatch):
+    monkeypatch.setattr(handler, "RETRY_FIRST_DELAY_SECONDS", 0.01)
+    monkeypatch.setattr(handler, "RETRY_MAX_DELAY_SECONDS", 0.02)
+
+
+@pytest.mark.asyncio
+async def test_temporary_telegram_error_is_retried(hook_client, bot, fast_retries):
+    bot.send_message.side_effect = [NetworkError("down"), NetworkError("down"), None]
+    resp = await _post(hook_client, _starting_in(minutes=30))
+    assert (await resp.json())["status"] == "accepted"
+    # Chronary retrying meanwhile must not start a second send.
+    again = await _post(hook_client, _starting_in(minutes=30))
+    assert (await again.json())["status"] == "duplicate"
+    await _drain(hook_client)
+    assert bot.send_message.await_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("as_timedelta", [False, True])
+async def test_flood_control_delay_is_honoured(
+    hook_client, bot, fast_retries, monkeypatch, as_timedelta
+):
+    if as_timedelta:
+        monkeypatch.setenv("PTB_TIMEDELTA", "true")
+    bot.send_message.side_effect = [RetryAfter(1), None]
+    loop = asyncio.get_running_loop()
+    await _post(hook_client, _starting_in(minutes=30))
+    began = loop.time()
+    await _drain(hook_client)
+    assert bot.send_message.await_count == 2
+    assert loop.time() - began > 0.9
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [Forbidden("bot was blocked"), BadRequest("chat not found")])
+async def test_permanent_error_is_not_retried(hook_client, bot, fast_retries, caplog, error):
+    bot.send_message.side_effect = error
+    await _post(hook_client, _starting_in(minutes=30))
+    await asyncio.sleep(0.1)  # long enough for several (fast) retries
+    assert not hook_client.server.app[WEBHOOK_TASKS_KEY]
+    assert "webhook-delivery:whd_1' crashed" in caplog.text
+    # BadRequest: once as MarkdownV2, once as plain text.
+    assert bot.send_message.await_count == (2 if isinstance(error, BadRequest) else 1)
+
+
+@pytest.mark.asyncio
+async def test_retries_stop_after_the_window(hook_client, bot, fast_retries, monkeypatch, caplog):
+    monkeypatch.setattr(handler, "RETRY_WINDOW_SECONDS", 0.1)
+    bot.send_message.side_effect = NetworkError("down")
+    await _post(hook_client, _starting_in(minutes=30))
+    await asyncio.wait_for(_drain(hook_client), 5)
+    assert 2 <= bot.send_message.await_count <= 11
+    assert "Giving up on reminder" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        (_starting_in(minutes=-5), NetworkError("down")),  # already started
+        (_starting_in(minutes=2), RetryAfter(300)),  # would be sent after the start
+    ],
+)
+async def test_no_retry_once_the_event_has_started(hook_client, bot, fast_retries, payload, error):
+    bot.send_message.side_effect = error
+    await _post(hook_client, payload)
+    await asyncio.wait_for(_drain(hook_client), 5)
+    assert bot.send_message.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_recurring_event_is_retried_until_this_occurrence(hook_client, bot, fast_retries):
+    bot.send_message.side_effect = [NetworkError("down"), None]
+    occurrence = _starting_in(minutes=30)["start_time"]
+    await _post(hook_client, reminder_payload(occurrence_start=occurrence))  # old start_time
+    await _drain(hook_client)
+    assert bot.send_message.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_shutdown_cancels_a_waiting_retry(hook_client, bot):
+    bot.send_message.side_effect = NetworkError("down")
+    await _post(hook_client, _starting_in(minutes=30))
+    await asyncio.sleep(0.05)
+    (task,) = hook_client.server.app[WEBHOOK_TASKS_KEY]
+    await hook_client.close()
+    assert task.cancelled()
