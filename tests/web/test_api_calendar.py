@@ -87,3 +87,27 @@ async def test_delete_event(cal_client, calendar_provider):
     resp = await cal_client.delete("/api/events/evt_1")
     assert resp.status == 200
     calendar_provider.delete_event.assert_called_once_with({"event_id": "evt_1"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "path", "call"),
+    [
+        ("get", "/api/events", "list_events"),
+        ("post", "/api/events", "create_event"),
+        ("patch", "/api/events/evt_1", "update_event"),
+        ("delete", "/api/events/evt_1", "delete_event"),
+    ],
+)
+async def test_provider_errors_are_redacted(cal_client, calendar_provider, method, path, call):
+    getattr(calendar_provider, call).side_effect = RuntimeError("rejected: Bearer FAKEVALUE")
+    event = {
+        "summary": "x",
+        "start_datetime": "2026-05-24T09:00",
+        "end_datetime": "2026-05-24T10:00",
+    }
+    kwargs = {"json": event} if method in {"post", "patch"} else {}
+    resp = await getattr(cal_client, method)(path, **kwargs)
+    assert resp.status == 502
+    message = (await resp.json())["error"]["message"]
+    assert message == "rejected: Bearer [REDACTED]"

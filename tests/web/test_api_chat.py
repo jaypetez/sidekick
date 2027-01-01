@@ -64,3 +64,10 @@ async def test_send_wraps_agent_error_in_envelope(client, bot_data):
     payload = await resp.json()
     assert payload["error"]["code"] == "agent_error"
     assert "upstream down" in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+async def test_agent_error_is_redacted(client, bot_data):
+    bot_data["agent"].process_message = AsyncMock(side_effect=RuntimeError("Bearer FAKEVALUE"))
+    resp = await client.post("/api/chat", json={"text": "hi"})
+    assert (await resp.json())["error"]["message"] == "Bearer [REDACTED]"

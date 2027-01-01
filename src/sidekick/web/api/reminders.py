@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ...services import reminders as reminders_service
 from .envelope import error, ok
 
@@ -68,7 +69,7 @@ async def create(request: web.Request) -> web.Response:
         return error("invalid_field", str(exc), status=400)
     except Exception as exc:
         logger.exception("reminder create failed")
-        return error("scheduler_error", str(exc), status=502)
+        return error("scheduler_error", redact_error(exc), status=502)
     return ok(result, status=201)
 
 

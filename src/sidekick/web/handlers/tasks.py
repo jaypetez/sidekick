@@ -15,6 +15,7 @@ from urllib.parse import quote
 import aiohttp_jinja2
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ..helpers import run_sync
 
 logger = logging.getLogger(__name__)
@@ -58,7 +59,7 @@ async def add_item(request: web.Request) -> web.Response:
         await run_sync(store.add_tasks, {"list_name": list_name, "items": [title]})
     except Exception as exc:
         logger.exception("add_tasks failed for list %s", list_name)
-        raise web.HTTPBadGateway(reason=f"task store error: {exc}") from exc
+        raise web.HTTPBadGateway(reason=f"task store error: {redact_error(exc)}") from exc
     raise web.HTTPSeeOther(location=f"/tasks/{quote(list_name, safe='')}")
 
 
@@ -95,7 +96,7 @@ async def clear_completed(request: web.Request) -> web.Response:
         await run_sync(store.clear_completed, {"list_name": list_name})
     except Exception as exc:
         logger.exception("clear_completed failed for list %s", list_name)
-        raise web.HTTPBadGateway(reason=f"task store error: {exc}") from exc
+        raise web.HTTPBadGateway(reason=f"task store error: {redact_error(exc)}") from exc
     raise web.HTTPSeeOther(location=f"/tasks/{quote(list_name, safe='')}")
 
 

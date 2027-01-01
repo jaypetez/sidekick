@@ -24,7 +24,7 @@ from telegram import Bot
 
 from . import __version__, paths, runtime_config
 from .llm import LLMClient, build_llm_client
-from .logging_setup import safe_repr
+from .logging_setup import redact_error, safe_repr
 from .reminders import (
     add_reminder,
     get_all_reminders,
@@ -462,7 +462,7 @@ class SidekickAgent:
                     result_text = json.dumps(self._handle_reminder_tool(block.name, block.input))
                 except Exception as exc:
                     logger.exception("Local reminder tool %s failed", block.name)
-                    result_text = json.dumps({"error": str(exc)})
+                    result_text = json.dumps({"error": redact_error(exc)})
                     is_error = True
             else:
                 # Forward to MCP subprocess — wrap so a transport/server
@@ -479,7 +479,9 @@ class SidekickAgent:
                         result_text = '{"error": "no result"}'
                 except Exception as exc:
                     logger.exception("MCP tool %s failed", block.name)
-                    result_text = json.dumps({"error": f"tool {block.name} failed: {exc}"})
+                    result_text = json.dumps(
+                        {"error": f"tool {block.name} failed: {redact_error(exc)}"}
+                    )
                     is_error = True
 
             tool_result_block: dict[str, Any] = {

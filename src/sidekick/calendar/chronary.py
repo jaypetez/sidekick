@@ -390,4 +390,4 @@ def _build_client(api_key: str | None) -> Any:
     """Lazy-import the chronary SDK so tests can run without it installed."""
     from chronary import Chronary
 
-    return Chronary(api_key=api_key or os.environ["CHRONARY_API_KEY"])
+    return Chronary(api_key=(api_key or os.environ["CHRONARY_API_KEY"]).strip())

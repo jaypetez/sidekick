@@ -14,9 +14,9 @@ from __future__ import annotations
 import os
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
 
 from .. import __version__, config_catalog, paths, runtime_config
+from ..logging_setup import mask_url_credentials
 from ..util import is_loopback_host, run_sync, slack_configured, web_auth_token, web_bind
 from ..webhooks import load_webhook_secret
 
@@ -161,22 +161,6 @@ async def overview(
     }
 
 
-def _redact_url_credentials(value: str) -> str:
-    """Mask ``user:pass@`` in URL-shaped values (e.g. an authenticated Ollama URL)."""
-    if "://" not in value or "@" not in value:
-        return value
-    try:
-        parts = urlsplit(value)
-    except ValueError:
-        return value
-    if not (parts.username or parts.password):
-        return value
-    host = parts.hostname or ""
-    if parts.port is not None:
-        host = f"{host}:{parts.port}"
-    return urlunsplit(parts._replace(netloc=f"***@{host}"))
-
-
 def _secret_state(key: str, value: str | None) -> tuple[bool, str | None]:
     """``(is_set, source_override)`` for secrets that can come from elsewhere."""
     if value:
@@ -208,7 +192,8 @@ def _setting_entry(spec: config_catalog.SettingSpec) -> dict[str, Any]:
         else:
             display = spec.unset_display or "not set"
     else:
-        shown = _redact_url_credentials(value)
+        is_url = spec.key in runtime_config.URL_KEYS or "://" in value
+        shown = mask_url_credentials(value) if is_url else value
         display = shown
     return {
         "key": spec.key,

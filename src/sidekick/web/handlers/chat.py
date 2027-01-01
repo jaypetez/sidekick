@@ -18,6 +18,7 @@ from typing import Any
 import aiohttp_jinja2
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ...ratelimit import get_default_limiter
 from ..helpers import client_ip, run_sync
 
@@ -122,7 +123,7 @@ async def send(request: web.Request) -> web.Response:
         reply = await agent.process_message(CHAT_ID, text)
     except Exception as exc:
         logger.exception("Agent failed for web chat")
-        reply = f"Sorry, something went wrong: {exc}"
+        reply = f"Sorry, something went wrong: {redact_error(exc)}"
 
     if request.headers.get("HX-Request"):
         # htmx swap — return just the new message pair so it appends to #messages.

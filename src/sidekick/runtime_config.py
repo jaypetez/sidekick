@@ -30,6 +30,7 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from . import paths
+from .logging_setup import has_masked_credentials, mask_url_credentials
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,11 @@ SECRET_KEYS: Final[frozenset[str]] = frozenset(
         "CHRONARY_WEBHOOK_SECRET",
     }
 )
+
+
+# Not secret as a whole, but may embed ``user:pass@``, which is masked whenever
+# the value is shown.
+URL_KEYS: Final[frozenset[str]] = frozenset({"OLLAMA_BASE_URL", "SIDEKICK_API_URL"})
 
 
 class ConfigError(ValueError):
@@ -190,12 +196,25 @@ def validate(key: str, value: str) -> None:
             int(value)
         except ValueError as exc:
             raise ConfigError(f"{key} must be an integer") from exc
+    elif key in URL_KEYS and has_masked_credentials(value):
+        # Never store the mask, and never fill the saved password in for a
+        # different URL: that would send it to whatever host was typed.
+        raise ConfigError(
+            f"{key}: the user name and password are masked. Enter them again to change "
+            "the URL (write a literal * as %2A)"
+        )
     elif key == "LLM_PROVIDER" and value.lower() not in {"anthropic", "ollama"}:
         raise ConfigError("LLM_PROVIDER must be 'anthropic' or 'ollama'")
     elif key == "PRE_EVENT_SOURCE" and value.lower() not in PRE_EVENT_SOURCES:
         raise ConfigError("PRE_EVENT_SOURCE must be 'poll' or 'webhook'")
     elif key == "SIDEKICK_MEMORY_ENABLED" and value.lower() not in {"true", "false"}:
         raise ConfigError("SIDEKICK_MEMORY_ENABLED must be 'true' or 'false'")
+
+
+def is_masked_current(key: str, value: str) -> bool:
+    """True when ``value`` is the masked form of what ``key`` is already set to."""
+    current = get(key) or ""
+    return key in URL_KEYS and value != current and value == mask_url_credentials(current)
 
 
 def set_value(key: str, value: str, *, persist: bool = True) -> None:
@@ -253,6 +272,7 @@ def as_dict(*, redacted: bool) -> dict[str, Any]:
 
     With ``redacted=True``, secret keys return
     ``{"set": bool, "preview": "...abcd"}`` instead of the raw value.
+    Credentials embedded in a URL (``URL_KEYS``) are masked.
     With ``redacted=False``, raw values are returned — only use this in
     trusted code paths (never on a response that leaves the process).
     """
@@ -265,6 +285,8 @@ def as_dict(*, redacted: bool) -> dict[str, Any]:
             else:
                 out[key] = {"set": False, "preview": ""}
             continue
+        if value and key in URL_KEYS and redacted:
+            value = mask_url_credentials(value)
         out[key] = value or ""
     return out
 

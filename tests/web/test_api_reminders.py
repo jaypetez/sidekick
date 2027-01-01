@@ -79,3 +79,14 @@ async def test_delete_missing_reminder_404(client, monkeypatch):
     assert resp.status == 404
     payload = await resp.json()
     assert payload["error"]["code"] == "not_found"
+
+
+@pytest.mark.asyncio
+async def test_scheduler_error_is_redacted(client, monkeypatch):
+    def fail(*_args, **_kwargs):
+        raise RuntimeError("token=FAKEVALUE")
+
+    monkeypatch.setattr("sidekick.services.reminders._add_reminder", fail)
+    resp = await client.post("/api/reminders", json={"message": "stretch", "hour": 7, "minute": 30})
+    assert resp.status == 502
+    assert (await resp.json())["error"]["message"] == "token=[REDACTED]"

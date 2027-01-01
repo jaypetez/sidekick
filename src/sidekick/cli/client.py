@@ -16,6 +16,8 @@ from typing import Any
 
 import httpx
 
+from ..logging_setup import mask_url_credentials
+
 
 class CliError(RuntimeError):
     """Raised on any HTTP / envelope error so ``main.py`` can render it cleanly."""
@@ -126,7 +128,7 @@ class ApiClient:
                 ) from exc
             raise CliError(
                 "network_error",
-                f"could not reach {self.base_url}{path}: {exc}",
+                f"could not reach {mask_url_credentials(self.base_url)}{path}: {exc}",
             ) from exc
 
         try:
@@ -134,7 +136,7 @@ class ApiClient:
         except json.JSONDecodeError as exc:
             raise CliError(
                 "invalid_response",
-                f"non-JSON response from {self.base_url}{path}: {response.text[:200]}",
+                f"non-JSON response from {mask_url_credentials(self.base_url)}{path}: {response.text[:200]}",
                 status=response.status_code,
             ) from exc
 

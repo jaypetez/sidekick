@@ -373,3 +373,18 @@ async def test_bootstrap_services_spawns_mcp_via_module_flag(monkeypatch):
     params = captured_params["params"]
     # The args must invoke the MCP server as a module, not as a script.
     assert params.args[:2] == ["-m", "sidekick.mcp_server"]
+
+
+def test_main_redacts_uncaught_tracebacks(monkeypatch, capsys):
+    """A token Telegram rejects must not reach stderr when the process exits."""
+    import sys
+
+    monkeypatch.setattr(sys, "excepthook", sys.__excepthook__)
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "")
+    with patch.object(bot_module, "_run_web_only", new=MagicMock()), patch("asyncio.run"):
+        bot_module.main()
+    exc = RuntimeError("The token `not-a-real-token` was rejected by the server.")
+    sys.excepthook(RuntimeError, exc, None)
+    err = capsys.readouterr().err
+    assert "was rejected by the server." in err
+    assert "not-a-real-token" not in err

@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import sys
 
+from ..logging_setup import mask_url_credentials
 from .client import ApiClient, CliError, default_base_url
 from .commands import ALL_GROUPS
 
@@ -21,7 +22,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--base-url",
-        help=f"HTTP base URL of the running bot (default: {default_base_url()})",
+        help=f"HTTP base URL of the running bot (default: {mask_url_credentials(default_base_url())})",
     )
     parser.add_argument(
         "--json",

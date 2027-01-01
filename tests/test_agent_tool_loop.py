@@ -317,7 +317,9 @@ async def test_mcp_tool_failure_becomes_tool_result_with_is_error():
 
     llm.chat = fake_chat
     agent = _make_agent(llm=llm)
-    agent.session.call_tool = AsyncMock(side_effect=RuntimeError("mcp transport gone"))
+    agent.session.call_tool = AsyncMock(
+        side_effect=RuntimeError("mcp transport gone: Bearer FAKEVALUE")
+    )
 
     reply = await agent.process_message(42, "go")
     assert reply == "Recovered."
@@ -330,7 +332,7 @@ async def test_mcp_tool_failure_becomes_tool_result_with_is_error():
     assert block["type"] == "tool_result"
     assert block.get("is_error") is True
     payload = json.loads(block["content"])
-    assert "mcp transport gone" in payload["error"]
+    assert "mcp transport gone: Bearer [REDACTED]" in payload["error"]
 
 
 @pytest.mark.asyncio
@@ -348,14 +350,18 @@ async def test_local_reminder_tool_failure_becomes_tool_result_with_is_error():
     llm.chat = fake_chat
     scheduler = MagicMock()
     agent = _make_agent(llm=llm, scheduler=scheduler, bot=MagicMock())
-    with patch("sidekick.agent.get_all_reminders", side_effect=RuntimeError("scheduler crashed")):
+    with patch(
+        "sidekick.agent.get_all_reminders",
+        side_effect=RuntimeError("scheduler crashed: token=FAKEVALUE"),
+    ):
         reply = await agent.process_message(42, "list")
 
     assert reply == "Handled."
     follow_up = captured_messages[1][-1]
     block = follow_up["content"][0]
     assert block.get("is_error") is True
-    assert "scheduler crashed" in json.loads(block["content"])["error"]
+    error = json.loads(block["content"])["error"]
+    assert error == "scheduler crashed: token=[REDACTED]"
 
 
 # -------------------------------------------------------------------

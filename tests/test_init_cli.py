@@ -49,7 +49,7 @@ def test_main_exits_when_chronary_not_installed(monkeypatch, capsys):
 
 
 def test_main_creates_agent_and_calendar(monkeypatch, tmp_path, capsys):
-    monkeypatch.setenv("CHRONARY_API_KEY", "chr_sk_test")
+    monkeypatch.setenv("CHRONARY_API_KEY", " chr_sk_test ")
     monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(tmp_path))
 
     fake_agent = SimpleNamespace(id="agent_123")
@@ -59,11 +59,12 @@ def test_main_creates_agent_and_calendar(monkeypatch, tmp_path, capsys):
     fake_client.agents.create.return_value = fake_agent
     fake_client.agents.calendars.create.return_value = fake_calendar
 
-    fake_chronary_module = SimpleNamespace(Chronary=lambda api_key: fake_client)
+    fake_chronary_module = SimpleNamespace(Chronary=MagicMock(return_value=fake_client))
     monkeypatch.setitem(sys.modules, "chronary", fake_chronary_module)
 
     init_cli.main()
 
+    fake_chronary_module.Chronary.assert_called_once_with(api_key="chr_sk_test")
     fake_client.agents.create.assert_called_once_with(name="sidekick", type="ai")
     fake_client.agents.calendars.create.assert_called_once()
     # The calendar call gets the agent_id positionally.

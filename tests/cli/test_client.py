@@ -182,3 +182,19 @@ def test_csrf_fetch_failure_is_cli_error(monkeypatch):
         client.post("/api/chat", json_body={"text": "hi"})
     assert exc_info.value.status == 401
     client.close()
+
+
+def test_errors_mask_credentials_in_the_base_url():
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/down":
+            raise httpx.ConnectError("refused", request=request)
+        return httpx.Response(200, text="not json")
+
+    url = "http://user:hunter2@test"
+    with ApiClient(base_url=url, token="t") as client:
+        client._client = httpx.Client(base_url=url, transport=httpx.MockTransport(handler))
+        for path in ("/down", "/text"):
+            with pytest.raises(CliError) as exc_info:
+                client.get(path)
+            assert f"http://***@test{path}" in str(exc_info.value)
+            assert "hunter2" not in str(exc_info.value)

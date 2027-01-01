@@ -139,3 +139,71 @@ async def test_settings_update_rejects_invalid_value(client):
     payload = await resp.json()
     assert payload["error"]["code"] == "invalid_setting"
     assert "HH:MM" in payload["error"]["message"]
+
+
+_OLLAMA_URL = "http://user:hunter2@gpu-box:11434"
+_OLLAMA_MASKED = "http://***@gpu-box:11434"
+
+
+@pytest.mark.asyncio
+async def test_ollama_url_credentials_are_masked(client):
+    resp = await client.patch("/api/settings", json={"OLLAMA_BASE_URL": _OLLAMA_URL})
+    assert resp.status == 200
+    assert "hunter2" not in await resp.text()
+    resp = await client.get("/api/settings")
+    assert (await resp.json())["data"]["settings"]["OLLAMA_BASE_URL"] == _OLLAMA_MASKED
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["override", "env"])
+async def test_saving_the_masked_ollama_url_keeps_the_password(client, monkeypatch, source):
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    if source == "env":
+        monkeypatch.setenv("OLLAMA_BASE_URL", _OLLAMA_URL)
+    else:
+        runtime_config.set_value("OLLAMA_BASE_URL", _OLLAMA_URL)
+    shown = (await (await client.get("/api/settings")).json())["data"]["settings"]
+
+    resp = await client.patch(
+        "/api/settings",
+        json={"OLLAMA_BASE_URL": shown["OLLAMA_BASE_URL"], "OLLAMA_MODEL": "m"},
+    )
+    assert resp.status == 200
+    assert (await resp.json())["data"]["applied"] == ["OLLAMA_MODEL"]
+    assert runtime_config.get("OLLAMA_BASE_URL") == _OLLAMA_URL
+    # A value from .env must not be copied into runtime.json either.
+    assert runtime_config.source("OLLAMA_BASE_URL") == source
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "edited",
+    [
+        "http://***@other-host:11434",
+        "https://***@gpu-box:11434",
+        "http://user:***@gpu-box:11434",
+        "***@gpu-box:11434",
+    ],
+)
+async def test_edited_masked_ollama_url_is_rejected(client, edited):
+    runtime_config.set_value("OLLAMA_BASE_URL", _OLLAMA_URL)
+    resp = await client.patch(
+        "/api/settings", json={"OLLAMA_BASE_URL": edited, "OLLAMA_MODEL": "m"}
+    )
+    assert resp.status == 400
+    body = await resp.json()
+    assert "masked" in body["error"]["message"]
+    assert "hunter2" not in str(body)
+    assert runtime_config.get("OLLAMA_BASE_URL") == _OLLAMA_URL
+    assert runtime_config.get("OLLAMA_MODEL") != "m"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new", ["http://other-host:11434", "http://bob:swordfish@gpu-box:11434"])
+async def test_ollama_url_can_be_replaced_or_cleared(client, monkeypatch, new):
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    runtime_config.set_value("OLLAMA_BASE_URL", _OLLAMA_URL)
+    assert (await client.patch("/api/settings", json={"OLLAMA_BASE_URL": new})).status == 200
+    assert runtime_config.get("OLLAMA_BASE_URL") == new
+    assert (await client.patch("/api/settings", json={"OLLAMA_BASE_URL": ""})).status == 200
+    assert runtime_config.get("OLLAMA_BASE_URL") is None

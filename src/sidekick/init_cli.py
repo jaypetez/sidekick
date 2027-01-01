@@ -33,7 +33,7 @@ def main() -> None:
     # Same as the bot and sidekick-webhook: a bare-metal run picks up ./.env.
     # Already-exported variables win (load_dotenv doesn't override them).
     load_dotenv()
-    api_key = os.environ.get("CHRONARY_API_KEY")
+    api_key = os.environ.get("CHRONARY_API_KEY", "").strip()
     if not api_key:
         print(
             "CHRONARY_API_KEY is not set. Get an org key from "

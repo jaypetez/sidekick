@@ -72,10 +72,13 @@ async def update(
     Every value is validated *before* anything is written, so a bad key or
     value rejects the whole batch instead of leaving it half-applied.
     Empty-string values mean "remove the override" (so a user can clear an
-    API key from the UI by submitting an empty field).
+    API key from the UI by submitting an empty field). A URL sent back exactly
+    as shown, with its credentials masked, is left as it is and not listed in
+    ``applied``.
 
     Returns ``{"applied": [...], "llm_reloaded": bool, "restart_required": [...]}``.
     """
+    changes = {k: v for k, v in changes.items() if not runtime_config.is_masked_current(k, v)}
     for key, value in changes.items():
         runtime_config.validate(key, value)
 

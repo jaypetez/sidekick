@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ...services import calendar as calendar_service
 from .envelope import error, ok
 
@@ -30,7 +31,7 @@ async def index(request: web.Request) -> web.Response:
         events = await calendar_service.list_events(provider, days=days)
     except Exception as exc:
         logger.exception("list_events failed")
-        return error("provider_error", str(exc), status=502)
+        return error("provider_error", redact_error(exc), status=502)
     return ok({"events": events, "days": max(1, min(days, 90))})
 
 
@@ -54,7 +55,7 @@ async def create(request: web.Request) -> web.Response:
         )
     except Exception as exc:
         logger.exception("create_event failed")
-        return error("provider_error", str(exc), status=502)
+        return error("provider_error", redact_error(exc), status=502)
     return ok(result, status=201)
 
 
@@ -71,7 +72,7 @@ async def update(request: web.Request) -> web.Response:
         result = await calendar_service.update_event(provider, event_id, **fields)
     except Exception as exc:
         logger.exception("update_event failed for %s", event_id)
-        return error("provider_error", str(exc), status=502)
+        return error("provider_error", redact_error(exc), status=502)
     return ok(result)
 
 
@@ -82,5 +83,5 @@ async def delete(request: web.Request) -> web.Response:
         result = await calendar_service.delete_event(provider, event_id)
     except Exception as exc:
         logger.exception("delete_event failed for %s", event_id)
-        return error("provider_error", str(exc), status=502)
+        return error("provider_error", redact_error(exc), status=502)
     return ok(result)
