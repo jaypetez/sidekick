@@ -35,7 +35,8 @@ async def _envelope_errors(
     try:
         if request.can_read_body:
             try:
-                await request.text()  # cached, so handlers don't read it twice
+                # Cached for the handlers, but ``can_read_body`` is False from here on.
+                await request.text()
             except (UnicodeError, LookupError):
                 return error(
                     "invalid_body",

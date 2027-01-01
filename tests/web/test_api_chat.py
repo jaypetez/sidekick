@@ -85,3 +85,11 @@ async def test_missing_key_message_is_not_garbled_by_redaction(client, bot_data,
     else:
         resp = await client.post("/chat", data={"message": "hi"}, headers={"HX-Request": "true"})
     assert message in await resp.text()
+
+
+@pytest.mark.asyncio
+async def test_reset_clears_only_the_given_chat(client, bot_data):
+    agent = bot_data["agent"]
+    resp = await client.post("/api/chat/reset", json={"chat_id": "cli:default"})
+    assert (await resp.json())["data"]["chat_id"] == "cli:default"
+    agent.clear_history.assert_called_once_with("cli:default")
