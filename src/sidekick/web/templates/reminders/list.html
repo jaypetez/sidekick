@@ -15,7 +15,7 @@
         <td>{{ r.id }}</td>
         <td>{{ r.name }}</td>
         <td>{{ r.type|default('—') }}</td>
-        <td>{{ r.next_run|default('—') }}</td>
+        <td>{{ r.next_run|default('—', true) }}</td>
         <td>{{ 'Paused' if r.paused else 'Active' }}</td>
         <td>
           <form method="post" action="/reminders/{{ r.id|urlencode }}" style="display:inline">

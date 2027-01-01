@@ -47,6 +47,20 @@ REMINDERS_FILE = paths.reminders_file()
 BUILTIN_IDS = {"morning_summary", "pre_event_check"}
 
 
+def pre_event_paused() -> bool:
+    """True if the user paused pre-event reminders, whichever source sends them.
+
+    The scheduler can't tell us: in webhook mode (or with a lead time of 0) the
+    polling job is paused too, though nobody asked for that.
+    """
+    return runtime_config.builtin_paused("pre_event_check")
+
+
+def _pre_event_polling() -> bool:
+    """True if the settings call for the 5-minute polling job to run."""
+    return _pre_event_minutes() > 0 and runtime_config.pre_event_source() == "poll"
+
+
 def setup_scheduler(bot: Bot | None, mcp_session: ClientSession) -> AsyncIOScheduler:
     """Create, configure, and start the scheduler. Returns the running scheduler.
 
@@ -163,11 +177,11 @@ def _sync_morning_summary(scheduler: AsyncIOScheduler) -> None:
 def _sync_pre_event_check(scheduler: AsyncIOScheduler) -> list[str]:
     """Same for the pre-event job; returns keys that need a restart to apply."""
     minutes = _pre_event_minutes()
-    polling = minutes > 0 and runtime_config.pre_event_source() == "poll"
+    polling = _pre_event_polling()
     job = scheduler.get_job("pre_event_check")
     if job is None:
         return ["PRE_EVENT_REMINDER_MINUTES"] if polling else []
-    if not polling or runtime_config.builtin_paused("pre_event_check"):
+    if not polling or pre_event_paused():
         # Lead time 0, Chronary webhooks deliver pre-event reminders now, or
         # the user paused them.
         scheduler.pause_job("pre_event_check")
@@ -717,6 +731,9 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
             "next_run": job.next_run_time.isoformat() if job.next_run_time else None,
             "paused": job.next_run_time is None,
         }
+        if job.id == "pre_event_check" and runtime_config.pre_event_source() == "webhook":
+            # The polling job never runs in this mode; report the alerts' state.
+            info["paused"] = pre_event_paused() or _pre_event_minutes() <= 0
         # Extract schedule details from trigger
         if isinstance(job.trigger, CronTrigger):
             info["type"] = "cron"
