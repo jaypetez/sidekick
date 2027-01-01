@@ -60,6 +60,15 @@ async def test_index_lists_upcoming_events(cal_client, calendar_provider):
 
 
 @pytest.mark.asyncio
+async def test_each_row_can_fill_in_the_edit_form(cal_client, calendar_provider):
+    calendar_provider.list_events.return_value[0]["summary"] = 'Ann\'s "big" <day>'
+    body = await (await cal_client.get("/events")).text()
+    assert 'data-event-id="evt_1"' in body
+    # Passed as data, not pasted into the script.
+    assert 'data-summary="Ann&#39;s &#34;big&#34; &lt;day&gt;"' in body
+
+
+@pytest.mark.asyncio
 async def test_index_respects_days_query(cal_client, calendar_provider):
     await cal_client.get("/events?days=7")
     args = calendar_provider.list_events.call_args.args[0]
