@@ -189,3 +189,36 @@ def test_incomplete_availability_is_passed_on():
     assert result["availability_state"] == "stale"
     assert result["warnings"] == ["iCal feed stale"]
     assert result["free"]  # windows are still returned
+
+
+def test_fourteen_days_counting_both_ends_is_the_limit():
+    provider, _ = _provider([])
+    provider.find_free_time({"start_date": "2030-11-01", "end_date": "2030-11-14"})
+    with pytest.raises(ValueError, match="14 days"):
+        provider.find_free_time({"start_date": "2030-11-01", "end_date": "2030-11-15"})
+
+
+@pytest.mark.parametrize(
+    ("day", "slots", "window"),
+    [
+        # Clocks jump from 2:00 to 3:00: 1:00-3:00 is one hour.
+        (
+            "2026-03-08",
+            ("2026-03-08T06:00:00Z", "2026-03-09T05:00:00Z"),
+            {"start": "2026-03-08T01:00-06:00", "end": "2026-03-08T03:00-05:00", "minutes": 60},
+        ),
+        # Clocks go back from 2:00 to 1:00: 1:00-3:00 is three hours.
+        (
+            "2026-11-01",
+            ("2026-11-01T05:00:00Z", "2026-11-02T06:00:00Z"),
+            {"start": "2026-11-01T01:00-05:00", "end": "2026-11-01T03:00-06:00", "minutes": 180},
+        ),
+    ],
+)
+def test_window_length_is_elapsed_time_across_dst(day, slots, window):
+    provider, _ = _provider([slots])
+    args = {"start_date": day, "earliest_hour": 1, "latest_hour": 3}
+
+    assert provider.find_free_time(args)["free"] == [window]
+    too_long = provider.find_free_time({**args, "duration_minutes": window["minutes"] + 1})
+    assert too_long["free"] == []

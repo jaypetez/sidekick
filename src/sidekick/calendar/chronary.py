@@ -229,7 +229,9 @@ class ChronaryProvider(CalendarProvider):
             for s in (_attr(result, "slots") or [])
         )
 
-        not_before = max(range_start, _now(tz))
+        # Compare and subtract in UTC: Python does arithmetic between two times
+        # in the same zone by wall clock, which is an hour off across a DST change.
+        not_before = max(range_start.astimezone(UTC), _now(tz).astimezone(UTC))
         windows: list[dict[str, Any]] = []
         for free_start, free_end in _merge(slots):
             for start, end in _clip_to_hours(free_start, free_end, tz, earliest, latest):
@@ -347,9 +349,9 @@ def _hour_arg(args: dict[str, Any], name: str, default: int) -> int:
 
 
 def _parse_instant(value: Any) -> datetime:
-    """A Chronary slot boundary (string or datetime) as an aware datetime."""
+    """A Chronary slot boundary (string or datetime) as a UTC datetime."""
     dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC) if dt.tzinfo is not None else dt.replace(tzinfo=UTC)
 
 
 def _merge(slots: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datetime]]:
@@ -366,13 +368,17 @@ def _merge(slots: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datet
 def _clip_to_hours(
     start: datetime, end: datetime, tz: ZoneInfo, earliest: int, latest: int
 ) -> list[tuple[datetime, datetime]]:
-    """Split a free window by local day and keep only ``earliest``-``latest`` each day."""
+    """Split a free window by local day and keep only ``earliest``-``latest`` each day.
+
+    The pieces are in UTC, so their lengths are elapsed time.
+    """
     pieces: list[tuple[datetime, datetime]] = []
     day = start.astimezone(tz).date()
     last_day = end.astimezone(tz).date()
     while day <= last_day:
-        day_open = datetime.combine(day, datetime.min.time(), tz) + timedelta(hours=earliest)
-        day_close = datetime.combine(day, datetime.min.time(), tz) + timedelta(hours=latest)
+        midnight = datetime.combine(day, datetime.min.time(), tz)
+        day_open = (midnight + timedelta(hours=earliest)).astimezone(UTC)
+        day_close = (midnight + timedelta(hours=latest)).astimezone(UTC)
         lo, hi = max(start, day_open), min(end, day_close)
         if lo < hi:
             pieces.append((lo, hi))
