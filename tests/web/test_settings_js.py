@@ -104,6 +104,31 @@ def test_typing_after_clear_saves_the_new_secret(tmp_path):
     assert result == {"placeholder": "set · …old1", "patch": {"ANTHROPIC_API_KEY": "sk-new"}}
 
 
+def test_clear_of_an_env_secret_explains_instead_of_promising(tmp_path):
+    result = _run(
+        tmp_path,
+        """snapshot.sources[KEY] = "env";
+        type("TIMEZONE", "Europe/Paris");
+        await save();  // also loads the new sources
+        clear.handlers.click();
+        const text = byId["settings-status"].textContent;
+        return { text, patch: await save() };""",
+    )
+    assert "is set in .env" in result["text"]
+    assert "ANTHROPIC_API_KEY" not in result["patch"]
+
+
+def test_save_says_when_the_env_value_still_applies(tmp_path):
+    result = _run(
+        tmp_path,
+        """snapshot.sources.TIMEZONE = "env";
+        reset("TIMEZONE");
+        await save();
+        return byId["settings-status"].textContent;""",
+    )
+    assert result.endswith("still set in .env: TIMEZONE")
+
+
 def test_editing_one_reset_field_leaves_the_other_badge_pending(tmp_path):
     result = _run(
         tmp_path,
