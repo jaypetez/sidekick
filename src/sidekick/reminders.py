@@ -21,6 +21,7 @@ import tempfile
 import threading
 import time
 import uuid
+from collections.abc import Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -75,22 +76,26 @@ def setup_scheduler(bot: Bot | None, mcp_session: ClientSession) -> AsyncIOSched
             id="morning_summary",
             name="Morning calendar summary",
             misfire_grace_time=300,
+            **({"next_run_time": None} if runtime_config.builtin_paused("morning_summary") else {}),
         )
         logger.info("Morning summary scheduled at %s %s", morning_time, tz)
 
         if pre_event_minutes > 0:
-            # Registered even in webhook mode (paused) so switching
-            # PRE_EVENT_SOURCE back to "poll" in settings applies live.
+            # Registered even when paused by the user or in webhook mode, so
+            # resuming or switching PRE_EVENT_SOURCE back to "poll" applies live.
             polling = runtime_config.pre_event_source() == "poll"
+            user_paused = runtime_config.builtin_paused("pre_event_check")
             scheduler.add_job(
                 send_pre_event_reminders,
                 IntervalTrigger(minutes=5),
                 args=[bot, mcp_session, reminder_chat_id, pre_event_minutes],
                 id="pre_event_check",
                 name="Pre-event reminder check",
-                **({} if polling else {"next_run_time": None}),
+                **({} if polling and not user_paused else {"next_run_time": None}),
             )
-            if polling:
+            if user_paused:
+                logger.info("Pre-event check is paused by the user")
+            elif polling:
                 logger.info("Pre-event check every 5 min (%d min warning)", pre_event_minutes)
             else:
                 logger.info(
@@ -116,40 +121,62 @@ def _pre_event_minutes() -> int:
     return 30 if minutes is None else minutes
 
 
-def apply_builtin_settings(scheduler: AsyncIOScheduler) -> list[str]:
+_MORNING_KEYS = frozenset({"MORNING_REMINDER_TIME"})
+_PRE_EVENT_KEYS = frozenset({"PRE_EVENT_REMINDER_MINUTES", "PRE_EVENT_SOURCE"})
+
+
+def apply_builtin_settings(
+    scheduler: AsyncIOScheduler, changed: Collection[str] = _MORNING_KEYS | _PRE_EVENT_KEYS
+) -> list[str]:
     """Push the current runtime settings into the live built-in jobs.
 
-    Called after the settings page saves ``MORNING_REMINDER_TIME`` or
-    ``PRE_EVENT_REMINDER_MINUTES`` so the change applies without a restart.
+    Called after the settings page saves any of the ``changed`` keys so they
+    apply without a restart. Jobs that don't read a changed key are left alone,
+    and a job the user paused stays paused.
     Returns the keys that could *not* be applied live (the job was never
     registered at startup, e.g. minutes was 0 or REMINDER_CHAT_ID unset), so
     the caller can tell the user a restart is needed.
     """
-    pending: list[str] = []
-    tz = runtime_config.timezone_name()
+    with _file_lock:
+        if not _MORNING_KEYS.isdisjoint(changed):
+            _sync_morning_summary(scheduler)
+        if not _PRE_EVENT_KEYS.isdisjoint(changed):
+            return _sync_pre_event_check(scheduler)
+    return []
 
-    if scheduler.get_job("morning_summary") is not None:
-        hour, minute = _morning_time().split(":")
-        scheduler.reschedule_job(
-            "morning_summary",
-            trigger=CronTrigger(hour=int(hour), minute=int(minute), timezone=tz),
-        )
 
+def _sync_morning_summary(scheduler: AsyncIOScheduler) -> None:
+    """Make the live job match the saved time and the user's pause."""
+    if scheduler.get_job("morning_summary") is None:
+        return
+    hour, minute = _morning_time().split(":")
+    trigger = CronTrigger(
+        hour=int(hour), minute=int(minute), timezone=runtime_config.timezone_name()
+    )
+    if runtime_config.builtin_paused("morning_summary"):
+        # Not reschedule_job: that sets a next run, which would un-pause it.
+        scheduler.modify_job("morning_summary", trigger=trigger, next_run_time=None)
+    else:
+        scheduler.reschedule_job("morning_summary", trigger=trigger)
+
+
+def _sync_pre_event_check(scheduler: AsyncIOScheduler) -> list[str]:
+    """Same for the pre-event job; returns keys that need a restart to apply."""
     minutes = _pre_event_minutes()
     polling = minutes > 0 and runtime_config.pre_event_source() == "poll"
     job = scheduler.get_job("pre_event_check")
     if job is None:
-        if polling:
-            pending.append("PRE_EVENT_REMINDER_MINUTES")
-    elif not polling:
-        # Lead time 0, or Chronary webhooks deliver pre-event reminders now.
+        return ["PRE_EVENT_REMINDER_MINUTES"] if polling else []
+    if not polling or runtime_config.builtin_paused("pre_event_check"):
+        # Lead time 0, Chronary webhooks deliver pre-event reminders now, or
+        # the user paused them.
         scheduler.pause_job("pre_event_check")
     else:
         bot, mcp_session, chat_id = job.args[:3]
         scheduler.modify_job("pre_event_check", args=[bot, mcp_session, chat_id, minutes])
         if job.next_run_time is None:
             scheduler.resume_job("pre_event_check")
-    return pending
+    return []
 
 
 # ------------------------------------------------------------------
@@ -167,7 +194,8 @@ class RemindersFileError(RuntimeError):
 
 # Serializes read-modify-write of reminders.json. Chat tool calls run on the
 # event loop while the web dashboard calls in from executor threads, so
-# without this two concurrent edits silently lose one of them.
+# without this two concurrent edits silently lose one of them. Also held while
+# a built-in job is brought in line with its saved state, for the same reason.
 _file_lock = threading.RLock()
 
 
@@ -530,32 +558,42 @@ def _update_builtin(
     enabled: bool | None,
     tz: str,
 ) -> dict[str, Any]:
+    """Save a built-in's new time / paused state, then apply it to the live job.
+
+    The time is the ``MORNING_REMINDER_TIME`` setting, so chat, the API and the
+    Settings page all edit one value and it survives a restart.
+    """
     job = scheduler.get_job(reminder_id)
     if not job:
         return {"error": f"Built-in reminder '{reminder_id}' is not active"}
 
-    new_trigger: CronTrigger | None = None
+    new_time: str | None = None
     if hour is not None or minute is not None:
         if not isinstance(job.trigger, CronTrigger):
             raise ValueError(
                 f"'{reminder_id}' runs on an interval, not at a time of day; "
                 "change PRE_EVENT_REMINDER_MINUTES in settings instead"
             )
-        fields = {f.name: f for f in job.trigger.fields}
-        new_hour = hour if hour is not None else int(str(fields["hour"]))
-        new_minute = minute if minute is not None else int(str(fields["minute"]))
-        trigger = _build_trigger({"type": "cron", "hour": new_hour, "minute": new_minute}, tz)
-        assert isinstance(trigger, CronTrigger)
-        new_trigger = trigger
+        old_hour, old_minute = _morning_time().split(":")
+        new_hour = hour if hour is not None else int(old_hour)
+        new_minute = minute if minute is not None else int(old_minute)
+        _build_trigger({"type": "cron", "hour": new_hour, "minute": new_minute}, tz)
+        new_time = f"{new_hour:02d}:{new_minute:02d}"
+    if enabled and reminder_id == "pre_event_check" and _pre_event_minutes() <= 0:
+        raise ValueError(
+            "Pre-event reminders are off because PRE_EVENT_REMINDER_MINUTES is 0; "
+            "set a lead time in settings to turn them on"
+        )
 
-    if enabled is False:
-        scheduler.pause_job(reminder_id)
-        return {"status": "paused", "id": reminder_id}
-    if new_trigger is not None:
-        scheduler.reschedule_job(reminder_id, trigger=new_trigger)
-    if enabled is True:
-        scheduler.resume_job(reminder_id)
-    return {"status": "updated", "id": reminder_id}
+    if new_time is not None:
+        runtime_config.set_value("MORNING_REMINDER_TIME", new_time)
+    if enabled is not None:
+        runtime_config.set_builtin_paused(reminder_id, not enabled)
+    if reminder_id == "morning_summary":
+        _sync_morning_summary(scheduler)
+    else:
+        _sync_pre_event_check(scheduler)
+    return {"status": "paused" if enabled is False else "updated", "id": reminder_id}
 
 
 def update_reminder(
@@ -584,7 +622,8 @@ def update_reminder(
     if reminder_id in BUILTIN_IDS:
         if run_at is not None:
             raise ValueError("Built-in reminders can't be made one-off")
-        return _update_builtin(scheduler, reminder_id, hour, minute, enabled, tz)
+        with _file_lock:
+            return _update_builtin(scheduler, reminder_id, hour, minute, enabled, tz)
 
     with _file_lock:
         reminders = _read_reminders_file()

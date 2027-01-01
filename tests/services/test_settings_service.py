@@ -98,10 +98,10 @@ async def test_update_reapplies_reminder_jobs(monkeypatch):
     calls: list[object] = []
     monkeypatch.setattr(
         "sidekick.reminders.apply_builtin_settings",
-        lambda s: calls.append(s) or [],
+        lambda s, changed: calls.append((s, changed)) or [],
     )
     result = await settings_service.update({"MORNING_REMINDER_TIME": "06:45"}, scheduler=scheduler)
-    assert calls == [scheduler]
+    assert calls == [(scheduler, {"MORNING_REMINDER_TIME"})]
     assert result["restart_required"] == []
 
 
@@ -109,7 +109,7 @@ async def test_update_reapplies_reminder_jobs(monkeypatch):
 async def test_update_skips_reminder_jobs_for_unrelated_keys(monkeypatch):
     called = False
 
-    def _apply(_s):
+    def _apply(_s, _changed):
         nonlocal called
         called = True
         return []

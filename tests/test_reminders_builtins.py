@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+import pytest_asyncio
 
 from sidekick import reminders
 
@@ -480,3 +481,162 @@ async def test_apply_builtin_settings_reports_unregistered_job():
         assert reminders.apply_builtin_settings(scheduler) == ["PRE_EVENT_REMINDER_MINUTES"]
     finally:
         scheduler.shutdown(wait=False)
+
+
+# -------------------------------------------------------------------
+# User changes to built-ins: saved, and not undone by other changes
+# -------------------------------------------------------------------
+
+
+@pytest_asyncio.fixture
+async def start_bot(monkeypatch):
+    """Start a real scheduler as the bot does; call again to simulate a restart."""
+    from sidekick import runtime_config
+
+    monkeypatch.setenv("REMINDER_CHAT_ID", "-100123")
+    monkeypatch.setenv("MORNING_REMINDER_TIME", "07:30")
+    monkeypatch.setenv("PRE_EVENT_REMINDER_MINUTES", "30")
+    monkeypatch.delenv("PRE_EVENT_SOURCE", raising=False)
+    running = []
+
+    def _start():
+        if running:
+            running.pop().shutdown(wait=False)
+        runtime_config.reset_cache()  # only what's on disk survives
+        running.append(reminders.setup_scheduler(MagicMock(), MagicMock()))
+        return running[0]
+
+    yield _start
+    for scheduler in running:
+        scheduler.shutdown(wait=False)
+
+
+def _morning(scheduler) -> tuple[str, str]:
+    fields = {f.name: str(f) for f in scheduler.get_job("morning_summary").trigger.fields}
+    return fields["hour"], fields["minute"]
+
+
+def _is_paused(scheduler, job_id: str) -> bool:
+    return scheduler.get_job(job_id).next_run_time is None
+
+
+def _update(scheduler, reminder_id: str, **changes):
+    return reminders.update_reminder(scheduler, MagicMock(), reminder_id, **changes)
+
+
+@pytest.mark.asyncio
+async def test_builtin_changes_survive_restart(start_bot):
+    scheduler = start_bot()
+    _update(scheduler, "morning_summary", hour=6, minute=0)
+    assert _update(scheduler, "pre_event_check", enabled=False)["status"] == "paused"
+
+    scheduler = start_bot()
+    assert _morning(scheduler) == ("6", "0")
+    assert not _is_paused(scheduler, "morning_summary")
+    assert _is_paused(scheduler, "pre_event_check")
+
+    _update(scheduler, "pre_event_check", enabled=True)
+    assert not _is_paused(scheduler, "pre_event_check")
+    assert not _is_paused(start_bot(), "pre_event_check")
+
+
+@pytest.mark.asyncio
+async def test_saving_one_setting_leaves_other_builtins_alone(start_bot):
+    from sidekick.services import settings as settings_service
+
+    scheduler = start_bot()
+    _update(scheduler, "morning_summary", hour=6, minute=0, enabled=False)
+
+    # As a client that submits the whole form does: only the lead time differs.
+    await settings_service.update(
+        {
+            "MORNING_REMINDER_TIME": "06:00",
+            "PRE_EVENT_REMINDER_MINUTES": "45",
+            "PRE_EVENT_SOURCE": "poll",
+        },
+        scheduler=scheduler,
+    )
+
+    assert _morning(scheduler) == ("6", "0")
+    assert _is_paused(scheduler, "morning_summary")
+    assert scheduler.get_job("pre_event_check").args[3] == 45
+
+
+@pytest.mark.asyncio
+async def test_changing_time_of_paused_summary_keeps_it_paused(start_bot):
+    from sidekick.services import settings as settings_service
+
+    scheduler = start_bot()
+    _update(scheduler, "morning_summary", enabled=False)
+
+    _update(scheduler, "morning_summary", hour=6)
+    assert _morning(scheduler) == ("6", "30")
+    assert _is_paused(scheduler, "morning_summary")
+
+    await settings_service.update({"MORNING_REMINDER_TIME": "05:15"}, scheduler=scheduler)
+    assert _morning(scheduler) == ("5", "15")
+    assert _is_paused(scheduler, "morning_summary")
+
+    _update(scheduler, "morning_summary", enabled=True)
+    assert scheduler.get_job("morning_summary").next_run_time.strftime("%H:%M") == "05:15"
+
+
+@pytest.mark.asyncio
+async def test_user_pause_is_separate_from_webhook_mode(start_bot):
+    from sidekick.services import settings as settings_service
+
+    scheduler = start_bot()
+
+    async def switch(source):
+        await settings_service.update({"PRE_EVENT_SOURCE": source}, scheduler=scheduler)
+
+    # Idle because of webhook mode only: polling comes back with the source.
+    await switch("webhook")
+    await switch("poll")
+    assert not _is_paused(scheduler, "pre_event_check")
+
+    # Paused by the user: switching back and forth, or a new lead time, doesn't resume it.
+    _update(scheduler, "pre_event_check", enabled=False)
+    await switch("webhook")
+    await switch("poll")
+    await settings_service.update({"PRE_EVENT_REMINDER_MINUTES": "10"}, scheduler=scheduler)
+    assert _is_paused(scheduler, "pre_event_check")
+
+    _update(scheduler, "pre_event_check", enabled=True)
+    assert not _is_paused(scheduler, "pre_event_check")
+    assert scheduler.get_job("pre_event_check").args[3] == 10
+
+
+@pytest.mark.asyncio
+async def test_resuming_check_with_zero_lead_time_is_an_error(start_bot):
+    from sidekick.services import settings as settings_service
+
+    scheduler = start_bot()
+    await settings_service.update({"PRE_EVENT_REMINDER_MINUTES": "0"}, scheduler=scheduler)
+    with pytest.raises(ValueError, match="PRE_EVENT_REMINDER_MINUTES is 0"):
+        _update(scheduler, "pre_event_check", enabled=True)
+    assert _is_paused(scheduler, "pre_event_check")
+
+
+@pytest.mark.asyncio
+async def test_failed_save_changes_nothing(start_bot, monkeypatch):
+    from sidekick import runtime_config
+
+    scheduler = start_bot()
+
+    def disk_full(_overlay):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(runtime_config, "_persist", disk_full)
+    with pytest.raises(OSError):
+        _update(scheduler, "pre_event_check", enabled=False)
+    assert not runtime_config.builtin_paused("pre_event_check")
+    assert not _is_paused(scheduler, "pre_event_check")
+
+
+def test_paused_state_is_not_exposed_as_a_setting():
+    from sidekick import runtime_config
+
+    runtime_config.set_builtin_paused("morning_summary", True)
+    assert runtime_config.builtin_paused("morning_summary")
+    assert set(runtime_config.as_dict(redacted=True)) == runtime_config.EDITABLE_KEYS

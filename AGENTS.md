@@ -78,7 +78,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 ### Reminders (`reminders.py`)
 
-- **Built-in** (`morning_summary`, `pre_event_check`; `BUILTIN_IDS`): can be paused/resumed, never removed.
+- **Built-in** (`morning_summary`, `pre_event_check`; `BUILTIN_IDS`): can be paused/resumed, never removed. Their state lives in `runtime.json`: the morning time is the `MORNING_REMINDER_TIME` setting (chat edits write it too), and a user's pause is `runtime_config.builtin_paused()` / `set_builtin_paused()`, kept separate from the pre-event job being idle in webhook mode. Change saved state first, then sync the job from it.
 - **Custom**: created via chat or the dashboard, persisted to `paths.reminders_file()` (`$SIDEKICK_CONFIG_DIR/reminders.json`), restored on startup. Schedules are `cron`, `interval`, or one-off `date` (`run_at`, stored offset-aware). A one-off removes its own file entry after firing (`send_custom_reminder(reminder_id=...)`), and one missed by more than `MISFIRE_GRACE_SECONDS` while the bot was down is dropped on load instead of firing late.
 - `send_custom_reminder()` reads `REMINDER_CHAT_ID` at send time. Reminders deliver only to Telegram today; in web-only mode they're stored but don't fire.
 - **Pre-event source** (`runtime_config.pre_event_source()`): `poll` (default — `pre_event_check` every 5 min) or `webhook` (the job is registered paused; Chronary pushes `event.reminder`). Switching applies live via `apply_builtin_settings()`.

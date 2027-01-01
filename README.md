@@ -264,7 +264,7 @@ Sidekick serves an in-process web UI, by default at **http://127.0.0.1:8080**. I
 
 - **Chat**: talk to the agent in the browser; the same `SidekickAgent` as Telegram and Slack
 - **Dashboard**: health tiles (scheduler, MCP, reminder count, tool count, active LLM, platforms), version, uptime and the active personality
-- **Reminders**: create, pause, resume or delete; the built-in jobs (morning summary, pre-event check) can be paused but not removed
+- **Reminders**: create, pause, resume or delete; the built-in jobs (morning summary, pre-event check) can be paused (and stay paused across restarts) but not removed
 - **Tasks**: browse every list, add, complete or delete items, clear completed, drop a whole list
 - **Calendar**: upcoming events in a configurable window; create, edit and delete events
 - **Settings**: switch personality and edit runtime settings: LLM provider and model, Ollama tuning, timezone, morning-summary time, pre-event lead time and pre-event reminder source. Saved changes go to `runtime.json` in the config dir and override `.env`. LLM changes reload the client immediately, reminder settings apply to the live jobs, and a `TIMEZONE` change takes effect after a restart. API keys are write-only (only the last 4 characters are shown). Each field shows where its value comes from (`override`, `from .env`, or `default`), and overrides have a **Reset** button.

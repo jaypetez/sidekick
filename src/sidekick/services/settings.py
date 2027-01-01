@@ -79,6 +79,8 @@ async def update(
     for key, value in changes.items():
         runtime_config.validate(key, value)
 
+    before = {key: runtime_config.get(key) for key in _REMINDER_KEYS & changes.keys()}
+
     applied: list[str] = []
     for key, value in changes.items():
         if value == "":
@@ -94,10 +96,13 @@ async def update(
         llm_reloaded = await llm_service.rebuild_client(agent)
 
     restart_required = sorted(runtime_config.RESTART_REQUIRED_KEYS & changes.keys())
-    if scheduler is not None and _REMINDER_KEYS & changes.keys():
+    # Clients may send every field on save; leave jobs alone unless a value changed.
+    changed = {key for key, old in before.items() if runtime_config.get(key) != old}
+    if scheduler is not None and changed:
         from ..reminders import apply_builtin_settings
 
-        restart_required = sorted(set(restart_required) | set(apply_builtin_settings(scheduler)))
+        pending = apply_builtin_settings(scheduler, changed)
+        restart_required = sorted(set(restart_required) | set(pending))
 
     return {
         "applied": applied,

@@ -217,6 +217,36 @@ def unset(key: str, *, persist: bool = True) -> None:
             _persist(overlay)
 
 
+# Internal state kept in the same file, not an editable setting: the built-in
+# reminders the user paused, comma-separated.
+_PAUSED_BUILTINS_KEY: Final = "_PAUSED_BUILTIN_REMINDERS"
+
+
+def builtin_paused(reminder_id: str) -> bool:
+    """True if the user paused this built-in reminder.
+
+    Says nothing about jobs that are idle for another reason (pre-event
+    source is ``webhook``, or the lead time is 0).
+    """
+    return reminder_id in _load().get(_PAUSED_BUILTINS_KEY, "").split(",")
+
+
+def set_builtin_paused(reminder_id: str, paused: bool) -> None:
+    """Persist whether the user paused this built-in reminder."""
+    with _lock:
+        overlay = _load()
+        ids = {i for i in overlay.get(_PAUSED_BUILTINS_KEY, "").split(",") if i}
+        if (reminder_id in ids) == paused:
+            return
+        ids ^= {reminder_id}
+        updated = {k: v for k, v in overlay.items() if k != _PAUSED_BUILTINS_KEY}
+        if ids:
+            updated[_PAUSED_BUILTINS_KEY] = ",".join(sorted(ids))
+        _persist(updated)
+        overlay.clear()
+        overlay.update(updated)
+
+
 def _persist(overlay: dict[str, str]) -> None:
     """Atomically write the overlay, owner-only from the moment it exists.
 
