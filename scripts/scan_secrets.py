@@ -30,6 +30,7 @@ import shutil
 import subprocess  # nosec B404 - runs git/gitleaks with fixed argument lists
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 try:
     from dotenv import dotenv_values
@@ -60,7 +61,10 @@ NON_SECRET_KEYS = {
     "SIDEKICK_CONFIG_DIR",
     "SIDEKICK_DB_PATH",
     "SIDEKICK_HOST_CONFIG",
+    "SIDEKICK_UPDATE_REPO",
 }
+# Not secret as a whole, but may contain a password: ``http://user:pass@host``.
+URL_KEYS = {"OLLAMA_BASE_URL", "SIDEKICK_API_URL"}
 
 FORBIDDEN_TRACKED = (
     ".env",
@@ -117,6 +121,18 @@ def _parse_env(path: Path) -> dict[str, set[str]]:
     return values
 
 
+def _url_passwords(url: str) -> set[str]:
+    """The password in ``url``, as written and decoded."""
+    try:
+        password = urlsplit(url if "://" in url else f"http://{url}").password
+    except ValueError:
+        password = None
+    if password is None:
+        # Not a valid URL, such as one with an unescaped "/" in the password.
+        password = url.rpartition("@")[0].rpartition("://")[2].partition(":")[2]
+    return {password, unquote(password)} - {""}
+
+
 def _looks_secret(key: str, value: str) -> bool:
     if key in NON_SECRET_KEYS or len(value) < MIN_VALUE_LEN:
         return False
@@ -131,7 +147,11 @@ def gitleaks_scan() -> int:
         print("      Install: https://github.com/gitleaks/gitleaks#installing")
         return 0
     problems = 0
-    for label, extra in (("history", []), ("uncommitted", ["--pre-commit"])):
+    for label, extra in (
+        ("history", []),
+        ("unstaged changes", ["--pre-commit"]),
+        ("staged changes", ["--pre-commit", "--staged"]),
+    ):
         result = subprocess.run(  # nosec B603 - fixed gitleaks invocation
             [exe, "git", "--redact", "--no-banner", "--log-level", "warn", *extra, "."],
             capture_output=True,
@@ -148,22 +168,28 @@ def gitleaks_scan() -> int:
     return problems
 
 
-def known_value_scan(env_files: list[Path]) -> int:
+def known_value_scan(env_files: list[Path], *, required: bool = True) -> int:
+    """``required``: a missing file is a problem, because its values go unchecked."""
+    problems = 0
     candidates: dict[str, set[str]] = {}
     if dotenv_values is None:
         print("[2/3] python-dotenv not installed - values spanning several lines are not checked")
     for env_file in env_files:
         if not env_file.is_file():
-            print(f"[2/3] {env_file}: not found, skipped")
+            problems += required
+            print(f"[2/3] {env_file}: " + ("NOT FOUND" if required else "not found, skipped"))
             continue
         for key, values in _parse_env(env_file).items():
+            if key in URL_KEYS:
+                values = set().union(*(_url_passwords(value) for value in values))
+                key = f"{key} (password)"
             secrets = {value for value in values if _looks_secret(key, value)}
             if secrets:
                 candidates.setdefault(f"{env_file.name}:{key}", set()).update(secrets)
     if not candidates:
         print("[2/3] known-value scan: no real-looking values to check")
-        return 0
-    problems = 0
+        return problems
+    leaks = 0
     for label, values in sorted(candidates.items()):
         tracked: list[str] = []
         commits: list[str] = []
@@ -175,15 +201,15 @@ def known_value_scan(env_files: list[Path]) -> int:
             commits += _git("log", "--all", "--format=%h", "-S", value).stdout.split()
         tracked, commits = list(dict.fromkeys(tracked)), list(dict.fromkeys(commits))
         if tracked or commits:
-            problems += 1
+            leaks += 1
             where = ", ".join(tracked) or "-"
             print(
                 f"[2/3] LEAK: value of {label} found - tracked files: {where}; "
                 f"commits: {', '.join(commits[:10]) or '-'}"
             )
-    if not problems:
+    if not leaks:
         print(f"[2/3] known-value scan: {len(candidates)} values checked, none in git")
-    return problems
+    return problems + leaks
 
 
 def tracked_file_scan() -> int:
@@ -213,7 +239,7 @@ def main(argv: list[str] | None = None) -> int:
         print("Run this from inside the git repository.", file=sys.stderr)
         return 2
     problems = gitleaks_scan()
-    problems += known_value_scan(args.env or [Path(".env")])
+    problems += known_value_scan(args.env or [Path(".env")], required=bool(args.env))
     problems += tracked_file_scan()
     print("RESULT:", "clean" if problems == 0 else f"{problems} problem(s) - see above")
     return 0 if problems == 0 else 1
