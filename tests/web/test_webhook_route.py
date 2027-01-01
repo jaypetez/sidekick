@@ -115,6 +115,23 @@ async def test_sample_test_delivery_reaches_telegram(hook_client, bot):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("start", "end", "announced"),
+    [
+        ("2026-11-19T00:00:00Z", "2026-11-20T00:00:00Z", False),
+        ("2026-11-19T00:00:00.000Z", "2026-11-22T00:00:00.000Z", False),
+        ("2026-11-19T00:00:00Z", "2026-11-19T01:00:00Z", True),  # 4 PM in Los Angeles
+        ("2026-11-19T08:00:00Z", "2026-11-20T08:00:00Z", True),
+    ],
+)
+async def test_all_day_events_are_not_announced(hook_client, bot, start, end, announced):
+    resp = await _post(hook_client, reminder_payload(start_time=start, end_time=end))
+    assert resp.status == 200
+    await _drain(hook_client)
+    assert bot.send_message.await_count == announced
+
+
+@pytest.mark.asyncio
 async def test_zero_lead_time_stops_webhook_reminders(hook_client, bot):
     """0 turns reminders off live; a later non-zero value turns them back on."""
     runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "0")
