@@ -113,3 +113,34 @@ async def test_scheduler_error_is_redacted(client, monkeypatch):
     resp = await client.post("/api/reminders", json={"message": "stretch", "hour": 7, "minute": 30})
     assert resp.status == 502
     assert (await resp.json())["error"]["message"] == "token=[REDACTED]"
+
+
+@pytest.mark.asyncio
+async def test_update_reminder_passes_the_body_on(client, monkeypatch):
+    seen: dict = {}
+
+    async def fake_update(_scheduler, _agent, reminder_id, **fields):
+        seen.update(fields, id=reminder_id)
+        return {"status": "updated"}
+
+    monkeypatch.setattr("sidekick.services.reminders.update", fake_update)
+    resp = await client.patch(
+        "/api/reminders/r1", json={"message": " new ", "hour": 8, "minute": 5, "enabled": False}
+    )
+    assert resp.status == 200
+    assert seen == {
+        "id": "r1",
+        "message": "new",
+        "hour": 8,
+        "minute": 5,
+        "day_of_week": None,
+        "enabled": False,
+        "run_at": None,
+    }
+
+
+@pytest.mark.asyncio
+async def test_update_reminder_rejects_a_text_enabled(client):
+    resp = await client.patch("/api/reminders/r1", json={"enabled": "false"})
+    assert resp.status == 400
+    assert "enabled" in (await resp.json())["error"]["message"]

@@ -52,7 +52,7 @@ async def send(request: web.Request) -> web.Response:
 async def reset(request: web.Request) -> web.Response:
     agent = _agent(request)
     chat_id = chat_service.DEFAULT_CHAT_ID
-    if request.can_read_body:
+    if await request.text():
         try:
             body = await request.json()
         except Exception:  # noqa: BLE001

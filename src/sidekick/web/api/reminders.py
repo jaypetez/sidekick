@@ -81,7 +81,7 @@ async def create(request: web.Request) -> web.Response:
 async def update(request: web.Request) -> web.Response:
     scheduler, agent = _require(request)
     reminder_id = request.match_info["id"]
-    body = await request.json() if request.can_read_body else {}
+    body = await request.json() if await request.text() else {}
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
 
@@ -91,6 +91,9 @@ async def update(request: web.Request) -> web.Response:
     day = body.get("day_of_week")
     enabled = body.get("enabled")
     run_at = body.get("run_at")
+    if enabled is not None and not isinstance(enabled, bool):
+        # bool("false") is True, which would resume what should be paused.
+        return error("invalid_field", "enabled must be true or false", status=400)
 
     try:
         result = await reminders_service.update(
@@ -101,7 +104,7 @@ async def update(request: web.Request) -> web.Response:
             hour=int(hour) if hour is not None else None,
             minute=int(minute) if minute is not None else None,
             day_of_week=str(day) if day else None,
-            enabled=bool(enabled) if enabled is not None else None,
+            enabled=enabled,
             run_at=str(run_at) if run_at else None,
         )
     except (TypeError, ValueError) as exc:
