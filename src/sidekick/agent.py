@@ -41,6 +41,16 @@ MAX_HISTORY_TURNS = 20  # max user turns (each with its tool exchanges) per chat
 # failing tool would otherwise loop (and bill) until the context overflowed.
 MAX_TOOL_ITERATIONS = 10
 
+# Shown with the reply when the provider rejected a chat's earlier turns.
+HISTORY_DROPPED_NOTE = "(I had to forget our earlier conversation to answer this.)"
+# Tells the model the same, so it doesn't guess what "yes, the first one" meant.
+HISTORY_DROPPED_PROMPT = """
+
+The earlier messages in this conversation were lost and you cannot see them. If the \
+user's message depends on them (for example "yes", "the first one" or "delete it"), do \
+not guess and do not call a tool that changes anything: say that you lost the earlier \
+messages and ask what they mean."""
+
 # Tools whose effects are irreversible. Currently used as documentation +
 # soft signal for log review; future work may add confirmation gating.
 # See docs/security.md ("Known limitations").
@@ -384,43 +394,49 @@ class SidekickAgent:
             history = self.conversation_history.setdefault(chat_id, [])
             working = [*history, {"role": "user", "content": user_text}]
             self._trim_history(working)
+            first_message = working[0]
 
             try:
                 reply = await self._run_tool_loop(working)
-            except anthropic.BadRequestError as e:
-                # The provider rejected the history itself (should no longer
-                # happen, but stay defensive). Clear it so the user can retry.
-                logger.error("Corrupted history for chat %s, clearing: %s", chat_id, e)
-                self.clear_history(chat_id)
-                return (
-                    "I hit a conversation error and had to reset. "
-                    "Sorry about that — please send your message again."
-                )
             except Exception:
                 logger.exception("Error in tool loop for chat %s", chat_id)
                 raise  # stored history untouched — nothing to roll back
 
+            dropped_earlier_turns = working[0] is not first_message
             # Commit, unless the chat was reset (/reset, web "clear") while
             # this turn was running — then the reset wins.
             if self.conversation_history.get(chat_id) is history:
                 history[:] = working
+            if dropped_earlier_turns:
+                reply = f"{HISTORY_DROPPED_NOTE}\n\n{reply}"
             return reply
 
     async def _run_tool_loop(self, history: list[dict[str, Any]]) -> str:
         """Run the tool-use loop on ``history`` (mutated in place); return final text.
 
         Always leaves ``history`` ending in an assistant message, so the next
-        user turn alternates correctly whatever way this one stopped.
+        user turn alternates correctly whatever way this one stopped. Earlier
+        turns are dropped if the provider only accepts the request without them.
         """
         system = self.system_prompt()
+        turn_start = len(history) - 1  # the new user message
 
         for _ in range(MAX_TOOL_ITERATIONS):
-            response = await self.llm.chat(
-                system=system,
-                messages=history,
-                tools=self.tools_for_turn(),
-                max_tokens=1024,
-            )
+            try:
+                response = await self._call_llm(system, history)
+            except anthropic.BadRequestError as e:
+                # Corrupt or overlong history gives a 400, but so can a spend
+                # limit and other faults. Some causes have an ``error_code``,
+                # but not all, so its absence proves nothing. So ask again
+                # without the earlier turns: only if that works were they the
+                # problem. Otherwise this raises and the stored history is kept.
+                if not turn_start:
+                    raise
+                logger.warning("LLM rejected the request; retrying without history: %s", e)
+                system += HISTORY_DROPPED_PROMPT  # for the rest of this turn
+                response = await self._call_llm(system, history[turn_start:])
+                del history[:turn_start]
+                turn_start = 0
 
             if response.stop_reason == "end_turn":
                 # Extract text from the response and save to history
@@ -453,6 +469,14 @@ class SidekickAgent:
         )
         history.append({"role": "assistant", "content": text})
         return text
+
+    async def _call_llm(self, system: str, messages: list[dict[str, Any]]) -> Any:
+        return await self.llm.chat(
+            system=system,
+            messages=messages,
+            tools=self.tools_for_turn(),
+            max_tokens=1024,
+        )
 
     async def _run_tools(self, response: Any) -> list[dict[str, Any]]:
         """Execute every tool_use block in ``response``; return tool_result blocks."""
