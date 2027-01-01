@@ -64,6 +64,16 @@ async def test_send_empty_message_redirects_without_calling_agent(chat_client, b
 
 
 @pytest.mark.asyncio
+async def test_send_empty_htmx_message_swaps_nothing(chat_client, bot_data):
+    """A redirect would make htmx append the whole chat page to the messages."""
+    resp = await chat_client.post(
+        "/chat", data={"message": "   "}, headers={"HX-Request": "true"}, allow_redirects=False
+    )
+    assert resp.status == 204
+    bot_data["agent"].process_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_send_htmx_returns_partial(chat_client, bot_data):
     resp = await chat_client.post(
         "/chat",

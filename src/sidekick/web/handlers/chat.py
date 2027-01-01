@@ -112,6 +112,10 @@ async def send(request: web.Request) -> web.Response:
     form = await request.post()
     text = str(form.get("message", "")).strip()
     if not text:
+        if request.headers.get("HX-Request"):
+            # htmx would follow the redirect and append the whole page to
+            # #messages; it swaps nothing for a 204.
+            return web.Response(status=204)
         raise web.HTTPSeeOther(location="/chat")
 
     try:

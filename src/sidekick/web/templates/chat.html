@@ -14,12 +14,12 @@
 </div>
 
 <form class="chat-form" hx-post="/chat" hx-target="#messages" hx-swap="beforeend"
-      hx-on::after-request="this.reset(); document.getElementById('messages').scrollTop = document.getElementById('messages').scrollHeight"
       method="post" action="/chat">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
   <input name="message" placeholder="Type a message..." autocomplete="off" required autofocus>
   <button type="submit">Send</button>
 </form>
+<p id="chat-status" class="form-status" role="alert"></p>
 
 <form method="post" action="/chat/reset" style="margin-top:12px">
   <input type="hidden" name="_csrf" value="{{ csrf_token }}">
@@ -33,4 +33,5 @@
     if (el) el.scrollTop = el.scrollHeight;
   })();
 </script>
+<script type="module" src="/static/js/pages/chat.js"></script>
 {% endblock %}
