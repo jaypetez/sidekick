@@ -450,6 +450,12 @@ async def post_shutdown(application: AppT) -> None:
     await _shutdown_services(application.bot_data)
 
 
+# How long shutdown waits for web requests in progress. aiohttp applies it twice
+# (to finish, then to react to being cancelled), and stopping the MCP subprocess
+# can take about 4 s more. `docker stop` kills us after 10 s in total.
+WEB_SHUTDOWN_TIMEOUT_SECONDS = 2.0
+
+
 async def _run_web(bot_data: dict[str, Any]) -> None:
     """Run the in-process admin dashboard + chat UI.
 
@@ -505,7 +511,7 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
         calendar_provider=calendar_provider,
         memory_store=SQLiteMemoryStore(),
     )
-    runner = aiohttp_web.AppRunner(app)
+    runner = aiohttp_web.AppRunner(app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT_SECONDS)
     await runner.setup()
     bot_data["web_runner"] = runner
 
