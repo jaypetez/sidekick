@@ -588,3 +588,23 @@ async def test_ollama_history_survives_switch_to_anthropic(aiohttp_server, monke
         {"role": "assistant", "content": [{"type": "text", "text": "Nothing on."}]},
         {"role": "user", "content": "and now?"},
     ]
+
+
+@pytest.mark.parametrize("content", [[], [SimpleNamespace(type="text", text=" \n")]])
+@pytest.mark.asyncio
+async def test_empty_end_turn_gets_placeholder_and_valid_history(content):
+    """Claude can end its turn with no text, e.g. right after a tool result."""
+    llm = MagicMock()
+    llm.chat = AsyncMock(
+        side_effect=[
+            _tool_use_response("list_events", {}),
+            SimpleNamespace(stop_reason="end_turn", content=content),
+        ]
+    )
+    agent = _make_agent(llm=llm)
+    agent.session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[]))
+
+    reply = await agent.process_message(42, "go")
+
+    assert reply == "(no response)"
+    assert agent.conversation_history[42][-1] == {"role": "assistant", "content": reply}

@@ -461,7 +461,7 @@ async def send_custom_reminder(
     The message is sent to Claude as if a user said it, so Claude can call
     tools (e.g. list_events) and return a real answer. The response is sent
     to REMINDER_CHAT_ID. Falls back to sending the raw message if agent
-    processing fails.
+    processing fails or produces no text.
 
     ``reminder_id`` is passed only for one-off reminders: their entry is
     removed from the file after this run, whether or not delivery worked
@@ -476,6 +476,8 @@ async def send_custom_reminder(
 
 
 async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None:
+    from .agent import NO_RESPONSE  # lazy: agent imports this module
+
     chat_id_str = os.getenv("REMINDER_CHAT_ID")
     if not chat_id_str:
         logger.warning("REMINDER_CHAT_ID not set — skipping custom reminder: %s", message)
@@ -490,6 +492,9 @@ async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None
     run_chat_id = f"{_REMINDER_CHAT_ID}:{uuid.uuid4().hex}"
     try:
         response = await agent.process_message(run_chat_id, message)
+        if response == NO_RESPONSE:
+            # Nothing to deliver from the model; the reminder text still matters.
+            response = f"Reminder: {message}"
         # Same escaping as normal chat replies: legacy "Markdown" rejected
         # many free-form LLM replies, dropping the answer for the bare
         # fallback text.

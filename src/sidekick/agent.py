@@ -51,6 +51,10 @@ user's message depends on them (for example "yes", "the first one" or "delete it
 not guess and do not call a tool that changes anything: say that you lost the earlier \
 messages and ask what they mean."""
 
+# Stands in for a reply with no text, so the user sees something and the
+# history never holds an empty assistant message.
+NO_RESPONSE = "(no response)"
+
 # Tools whose effects are irreversible. Currently used as documentation +
 # soft signal for log review; future work may add confirmation gating.
 # See docs/security.md ("Known limitations").
@@ -445,6 +449,12 @@ class SidekickAgent:
             if response.stop_reason == "end_turn":
                 # Extract text from the response and save to history
                 text = self._extract_text(response.content)
+                if not text:
+                    # Claude can end its turn with no content, typically right
+                    # after tool results.
+                    logger.warning("LLM ended its turn without any text")
+                    history.append({"role": "assistant", "content": NO_RESPONSE})
+                    return NO_RESPONSE
                 history.append({"role": "assistant", "content": _storable(response.content)})
                 return text
 
@@ -462,7 +472,7 @@ class SidekickAgent:
             logger.warning("LLM stopped with stop_reason=%s", response.stop_reason)
             if response.stop_reason == "max_tokens":
                 text = (text + "\n\n(My reply was cut off — ask me to continue.)").strip()
-            text = text or "(no response)"
+            text = text or NO_RESPONSE
             history.append({"role": "assistant", "content": text})
             return text
 

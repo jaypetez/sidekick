@@ -259,6 +259,26 @@ async def test_send_custom_reminder_falls_back_on_agent_error(monkeypatch):
     )
 
 
+@pytest.mark.asyncio
+async def test_send_custom_reminder_falls_back_on_empty_reply(monkeypatch):
+    """The agent's "(no response)" placeholder must not replace the reminder text."""
+    from types import SimpleNamespace
+
+    from sidekick.agent import SidekickAgent
+
+    monkeypatch.setenv("REMINDER_CHAT_ID", "-100999")
+    llm = MagicMock()
+    llm.chat = AsyncMock(return_value=SimpleNamespace(stop_reason="end_turn", content=[]))
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    agent = SidekickAgent(mcp_session=MagicMock(), bot=bot, llm=llm)
+
+    await send_custom_reminder(agent, "Take out the trash")
+
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["text"] == "Reminder: Take out the trash"
+
+
 # -------------------------------------------------------------------
 # _register_job — verify scheduler.add_job is called correctly
 # -------------------------------------------------------------------
