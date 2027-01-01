@@ -111,6 +111,13 @@ def test_delivery_id_comes_from_header():
     assert notice is not None and notice.delivery_id == "whd_42"
 
 
+@pytest.mark.parametrize("occurrence", [123, "garbage", {"at": "noon"}, "", None])
+def test_unusable_occurrence_start_falls_back_to_start_time(occurrence):
+    notice = _parse(*signed(reminder_payload(occurrence_start=occurrence)))
+    assert notice is not None
+    assert notice.start_time == datetime(2026, 4, 17, 14, 0, tzinfo=UTC)
+
+
 def test_test_header_flagged():
     notice = _parse(*signed(reminder_payload(), test=True))
     assert notice is not None and notice.is_test
