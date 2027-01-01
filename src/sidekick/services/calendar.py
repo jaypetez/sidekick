@@ -18,6 +18,9 @@ from zoneinfo import ZoneInfo
 from .. import runtime_config
 from ..util import run_sync
 
+UPDATABLE_FIELDS = ("summary", "description", "location", "start_datetime", "end_datetime")
+CLEARABLE_FIELDS = ("description", "location")
+
 
 async def list_events(
     provider: Any, *, days: int = 14, max_results: int = 50
@@ -63,10 +66,9 @@ async def create_event(
 
 async def update_event(provider: Any, event_id: str, **fields: str) -> dict[str, Any]:
     args: dict[str, Any] = {"event_id": event_id}
-    for key in ("summary", "description", "location", "start_datetime", "end_datetime"):
-        value = fields.get(key)
-        if value:
-            args[key] = value
+    for key in UPDATABLE_FIELDS:
+        if key in fields:  # an empty string clears the field
+            args[key] = fields[key]
     result = await run_sync(provider.update_event, args)
     return dict(result) if isinstance(result, dict) else {"result": result}
 

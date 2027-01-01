@@ -65,9 +65,18 @@ async def update(request: web.Request) -> web.Response:
     body = await request.json()
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
-    fields = {k: str(v).strip() for k, v in body.items() if v}
-    if not fields:
+    if not body:
         return error("missing_field", "at least one field must be provided", status=400)
+    unknown = [k for k in body if k not in calendar_service.UPDATABLE_FIELDS]
+    if unknown:
+        return error("invalid_field", f"unknown: {', '.join(unknown)}", status=400)
+    not_text = [k for k, v in body.items() if not isinstance(v, str)]
+    if not_text:
+        return error("invalid_field", f"must be a string: {', '.join(not_text)}", status=400)
+    fields = {k: v.strip() for k, v in body.items()}
+    empty = [k for k, v in fields.items() if not v and k not in calendar_service.CLEARABLE_FIELDS]
+    if empty:
+        return error("invalid_field", f"cannot be empty: {', '.join(empty)}", status=400)
     try:
         result = await calendar_service.update_event(provider, event_id, **fields)
     except Exception as exc:
