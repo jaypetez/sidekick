@@ -111,6 +111,13 @@ def test_delivery_id_comes_from_header():
     assert notice is not None and notice.delivery_id == "whd_42"
 
 
+@pytest.mark.parametrize("occurrence", [123, "garbage", {"at": "noon"}, "", None])
+def test_unusable_occurrence_start_falls_back_to_start_time(occurrence):
+    notice = _parse(*signed(reminder_payload(occurrence_start=occurrence)))
+    assert notice is not None
+    assert notice.start_time == datetime(2026, 4, 17, 14, 0, tzinfo=UTC)
+
+
 def test_test_header_flagged():
     notice = _parse(*signed(reminder_payload(), test=True))
     assert notice is not None and notice.is_test
@@ -188,7 +195,7 @@ def test_late_delivery_states_the_real_time_left(configured, left, phrase):
 
 
 def test_recurring_reminder_uses_the_occurrence_start():
-    """start_time may be the start of the series, long before this occurrence."""
+    """If the two ever differ, occurrence_start is the one that names this occurrence."""
     notice = _notice(
         start_time="2026-01-02T14:00:00Z",
         occurrence_start="2026-04-17T14:00:00Z",
