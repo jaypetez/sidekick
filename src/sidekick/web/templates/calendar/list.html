@@ -26,6 +26,7 @@
       <td>{{ e.summary }}</td>
       <td>{{ e.location }}</td>
       <td>
+        <button type="button" class="secondary" data-event-id="{{ e.id }}" data-summary="{{ e.summary }}" onclick="var f = document.getElementById('edit-form').elements; f.event_id.value = this.dataset.eventId; f.summary.placeholder = this.dataset.summary; f.summary.focus()">Edit</button>
         <form method="post" action="/events/{{ e.id|urlencode }}/delete" style="display:inline">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
           {% if e.occurrence_start %}
@@ -66,7 +67,7 @@
 
 <section style="margin-top:32px">
   <h2>Edit event</h2>
-  <p>Past the event ID and the fields you want changed; leave others blank.</p>
+  <p>Click Edit next to an event above, or paste its ID. Fill in only the fields you want changed.</p>
   <form method="post" action="" id="edit-form" onsubmit="this.action = '/events/' + encodeURIComponent(document.getElementById('edit_id').value)">
     <input type="hidden" name="_csrf" value="{{ csrf_token }}">
     <div class="field"><label>Event ID</label><input id="edit_id" name="event_id" required></div>
