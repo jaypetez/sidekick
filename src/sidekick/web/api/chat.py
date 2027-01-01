@@ -34,7 +34,7 @@ async def send(request: web.Request) -> web.Response:
     body = await request.json()
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
-    text = str(body.get("text", "")).strip()
+    text = str(body.get("text") or "").strip()
     if not text:
         return error("missing_field", "text is required", status=400)
     chat_id = str(body.get("chat_id") or chat_service.DEFAULT_CHAT_ID)

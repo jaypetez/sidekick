@@ -62,3 +62,42 @@ async def test_unhandled_error_does_not_leak_exception_text(aiohttp_client, bot_
     payload = await resp.json()
     assert payload["error"]["code"] == "internal_error"
     assert "secret.db" not in payload["error"]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("data", "content_type"),
+    [
+        (b"\xff", "application/json"),
+        (b"{}", "application/json; charset=no-such-charset"),
+        (b"{}", "application/json; charset=hex"),
+    ],
+)
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("post", "/api/tasks/Groceries/items"),
+        ("post", "/api/chat"),
+        ("patch", "/api/settings"),
+    ],
+)
+async def test_undecodable_body_is_a_400(client, method, path, data, content_type):
+    resp = await getattr(client, method)(path, data=data, headers={"Content-Type": content_type})
+    assert resp.status == 400
+    assert (await resp.json())["error"]["code"] == "invalid_body"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [
+        ("/api/tasks/Groceries/items", {"title": None}),
+        ("/api/tasks/Groceries/items", {"titles": ["milk", None]}),
+        ("/api/reminders", {"message": None, "hour": 9, "minute": 0}),
+        ("/api/chat", {"text": None}),
+    ],
+)
+async def test_null_is_not_turned_into_text(client, path, body):
+    resp = await client.post(path, json=body)
+    assert resp.status == 400
+    assert (await resp.json())["data"] is None

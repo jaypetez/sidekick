@@ -40,6 +40,8 @@ async def add_item(request: web.Request) -> web.Response:
         titles_raw = [body["title"]]
     if not isinstance(titles_raw, list) or not titles_raw:
         return error("invalid_body", "expected 'titles' (list) or 'title' (string)", status=400)
+    if any(t is None for t in titles_raw):
+        return error("invalid_body", "titles cannot be null", status=400)
     titles = [str(t).strip() for t in titles_raw if str(t).strip()]
     if not titles:
         return error("empty_titles", "titles cannot be blank", status=400)

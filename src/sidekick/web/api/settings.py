@@ -97,6 +97,6 @@ async def personality_update(request: web.Request) -> web.Response:
     body = await request.json()
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
-    style = str(body.get("style", ""))
+    style = str(body.get("style") or "")
     label = await settings_service.set_personality(agent, style)
     return ok({"label": label, **settings_service.personality(agent)})
