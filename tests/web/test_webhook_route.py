@@ -107,6 +107,37 @@ async def test_oversized_body_is_413(hook_client):
     assert resp.status == 413
 
 
+async def _in_pieces(*pieces: bytes):
+    for piece in pieces:
+        yield piece
+        await asyncio.sleep(0.05)  # let the server read this piece on its own
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("declare_length", [True, False])
+async def test_body_split_across_reads_is_accepted(hook_client, bot, declare_length):
+    body, headers = signed(reminder_payload())
+    if declare_length:
+        headers["Content-Length"] = str(len(body))
+    resp = await hook_client.post(
+        WEBHOOK_PATH, data=_in_pieces(body[:20], body[20:50], body[50:]), headers=headers
+    )
+    assert resp.status == 200
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_oversized_chunked_body_is_413(hook_client):
+    """No Content-Length to check up front: the cap applies while reading."""
+    piece = b"x" * 30_000
+    _, headers = signed(b"{}")
+    resp = await hook_client.post(
+        WEBHOOK_PATH, data=_in_pieces(piece, piece, piece), headers=headers
+    )
+    assert resp.status == 413
+
+
 @pytest.mark.asyncio
 async def test_route_absent_without_secret(aiohttp_client, bot_data, monkeypatch):
     monkeypatch.delenv("CHRONARY_WEBHOOK_SECRET", raising=False)
