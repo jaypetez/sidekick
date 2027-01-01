@@ -205,10 +205,15 @@ form.addEventListener("submit", async (event) => {
     pendingReset.clear();
     renderSources(data.sources);
     const restart = data.restart_required || [];
+    // Clearing only removes what this page saved; .env has the last word then.
+    const fromEnv = Object.keys(changes).filter(
+      (key) => changes[key] === "" && (data.sources || {})[key] === "env",
+    );
     const summary =
       `Saved ${data.applied.length} change(s)` +
       (data.llm_reloaded ? " · LLM reloaded" : "") +
       (restart.length ? ` · restart Sidekick to apply ${restart.join(", ")}` : "") +
+      (fromEnv.length ? ` · still set in .env: ${fromEnv.join(", ")}` : "") +
       (data.llm_error ? ` · LLM not reloaded: ${data.llm_error}` : "");
     setStatus(status, data.llm_error ? "error" : "ok", summary);
   } catch (err) {
@@ -248,6 +253,10 @@ for (const button of form.querySelectorAll("button[data-clear]")) {
     const key = button.dataset.clear;
     const info = secretState.get(key);
     if (!info) return;
+    if (lastSources[key] === "env") {
+      setStatus(status, "error", `${key} is set in .env. Remove it there and restart Sidekick.`);
+      return;
+    }
     info.clearRequested = true;
     secretState.set(key, info);
     const field = form.elements[key];
