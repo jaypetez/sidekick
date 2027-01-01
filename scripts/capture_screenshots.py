@@ -160,6 +160,10 @@ class _DemoScheduler:
         return next((j for j in self._jobs if j.id == job_id), None)
 
 
+class _DemoMcpConnection:
+    connected = True
+
+
 class _DemoMcpTask:
     def done(self) -> bool:
         return False
@@ -283,6 +287,17 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
+def _demo_bot_data(tz: ZoneInfo) -> dict[str, Any]:
+    return {
+        "scheduler": _DemoScheduler(tz),
+        "agent": _DemoAgent(),
+        "mcp_task": _DemoMcpTask(),
+        "mcp_session": _DemoMcpConnection(),
+        "telegram_enabled": True,
+        "started_at": datetime.now(UTC) - timedelta(days=3, hours=4, minutes=12),
+    }
+
+
 def _start_demo_server() -> tuple[str, threading.Event]:
     """Serve the demo app on a background thread; return (base_url, stop)."""
     from aiohttp import web
@@ -298,15 +313,8 @@ def _start_demo_server() -> tuple[str, threading.Event]:
     system.__version__ = _release_version(system.__version__)  # type: ignore[attr-defined]
 
     tz = ZoneInfo(DEMO_TZ)
-    bot_data: dict[str, Any] = {
-        "scheduler": _DemoScheduler(tz),
-        "agent": _DemoAgent(),
-        "mcp_task": _DemoMcpTask(),
-        "telegram_enabled": True,
-        "started_at": datetime.now(UTC) - timedelta(days=3, hours=4, minutes=12),
-    }
     app = make_app(
-        bot_data=bot_data,
+        bot_data=_demo_bot_data(tz),
         task_store=_demo_task_store(),
         calendar_provider=_DemoCalendar(tz),  # type: ignore[arg-type]
     )
