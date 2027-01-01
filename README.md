@@ -116,7 +116,7 @@ Behind the scenes Claude (or your local model) calls tools that read and write C
 | **Calendar**: list, add, move, delete events | *"add soccer practice tomorrow 4:30pm"* | [Chronary.ai](https://chronary.ai) |
 | **Free-time finder**: open windows of a given length, within the hours you choose | *"when am I free Thursday afternoon for an hour?"* | [Chronary.ai](https://chronary.ai) availability |
 | **Long-term memory**: facts and preferences kept across chats; review and delete them on the Memory page | *"remember that my sister is Sarah"* / *"what do you remember about me?"* | Local SQLite (`memories` table) |
-| **Task lists & groceries**: unlimited named lists, partial-title matching | *"add chicken to the grocery list"* / *"got the eggs"* | Local SQLite at `$SIDEKICK_CONFIG_DIR/sidekick.db` |
+| **Task lists & groceries**: unlimited named lists; the agent looks up the item you mean | *"add chicken to the grocery list"* / *"got the eggs"* | Local SQLite at `$SIDEKICK_CONFIG_DIR/sidekick.db` |
 | **Scheduled reminders**: recurring (cron-style) or one-off, persisted across restarts | *"remind me every Sunday 5pm to prep lunches"* / *"remind me in 2 hours to move the laundry"* | APScheduler + `reminders.json` |
 | **Morning summary**: daily briefing of the day's events | time set in `.env`, the Settings page, or by chat | Chronary + scheduler |
 | **Pre-event alerts**: a heads-up before events start | polled every 5 min, or pushed by Chronary webhooks | Chronary + scheduler |
@@ -152,7 +152,7 @@ Behind the scenes Claude (or your local model) calls tools that read and write C
               └──────────┘ └──────────┘
 ```
 
-Everything runs in one Python process on one asyncio event loop, except the MCP server, which is a stdio subprocess serving the 12 calendar and task tools. The four reminder tools run in-process because they need the live scheduler. The web dashboard and its JSON API share that process too.
+Everything runs in one Python process on one asyncio event loop, except the MCP server, which is a stdio subprocess serving the 13 calendar and task tools and the 3 memory tools. The four reminder tools run in-process because they need the live scheduler. The web dashboard and its JSON API share that process too.
 
 The calendar, task store and LLM sit behind abstract base classes (`CalendarProvider`, `TaskStore`, `LLMClient`), so adding another backend means one new class plus wiring. Slack implements the `ChatPlatform` ABC; Telegram is still wired directly in `bot.py`.
 
@@ -216,7 +216,7 @@ The compose file needs **Docker Compose v2.20 or newer** (it uses an optional `d
 ```yaml
 services:
   sidekick:
-    image: ghcr.io/jaypetez/sidekick:0.2   # or :latest
+    image: ghcr.io/jaypetez/sidekick:latest   # or a release, such as :X.Y.Z
 ```
 
 Then run `docker compose pull sidekick && docker compose up -d`. A published image already reports its real version in `/version` and on the dashboard. A local build reports `0.0.0` unless you set `SIDEKICK_VERSION` (see the comment in `docker-compose.yml`).
