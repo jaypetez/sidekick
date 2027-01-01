@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from chronary import SignatureVerificationError
@@ -124,6 +124,9 @@ def test_blank_title_becomes_untitled():
 # --- format_reminder ---------------------------------------------------------------
 
 
+START = datetime(2026, 4, 17, 14, 0, tzinfo=UTC)  # reminder_payload()'s start_time
+
+
 def _notice(**overrides):
     payload = reminder_payload(**overrides)
     notice = _parse(*signed(payload))
@@ -153,13 +156,45 @@ def test_format_other_day_includes_date_and_day_lead():
         (60, "in 1 hour"),
         (120, "in 2 hours"),
         (90, "in 90 minutes"),
+        (150, "in 2 hours 30 minutes"),
         (2880, "in 2 days"),
     ],
 )
 def test_lead_time_phrases(minutes, phrase):
-    now = datetime(2026, 4, 17, 0, 0, tzinfo=UTC)
+    now = START - timedelta(minutes=minutes)
     _, plain = format_reminder(_notice(reminder_minutes=minutes), "UTC", now=now)
-    assert phrase in plain
+    assert f"starts {phrase} (" in plain
+
+
+@pytest.mark.parametrize(
+    ("configured", "left", "phrase"),
+    [
+        (30, timedelta(minutes=29, seconds=40), "starts in 30 minutes"),  # normal delay
+        (1440, timedelta(hours=23, minutes=59), "starts tomorrow"),
+        (30, timedelta(minutes=12), "starts in 12 minutes"),  # retried later
+        (30, timedelta(seconds=5), "starts in 1 minute"),
+        (1440, timedelta(hours=20, minutes=30), "starts in 20 hours 30 minutes"),
+        (None, timedelta(minutes=10), "starts in 10 minutes"),
+        (0, timedelta(seconds=30), "starts in 1 minute"),
+        (30, timedelta(0), "already started"),
+        (30, timedelta(minutes=-90), "already started"),
+    ],
+)
+def test_late_delivery_states_the_real_time_left(configured, left, phrase):
+    notice = _notice(reminder_minutes=configured)
+    v2, plain = format_reminder(notice, "UTC", now=START - left)
+    assert f"Strategy sync {phrase} (" in plain
+    assert f"*Strategy sync* {phrase} " in v2
+
+
+def test_recurring_reminder_uses_the_occurrence_start():
+    """start_time may be the start of the series, long before this occurrence."""
+    notice = _notice(
+        start_time="2026-01-02T14:00:00Z",
+        occurrence_start="2026-04-17T14:00:00Z",
+    )
+    _, plain = format_reminder(notice, "UTC", now=START - timedelta(minutes=10))
+    assert plain == "⏰ Strategy sync starts in 10 minutes (2:00 PM)"
 
 
 def test_format_escapes_markdown_in_title_and_marks_tests():

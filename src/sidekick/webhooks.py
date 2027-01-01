@@ -128,12 +128,14 @@ def parse_reminder(
     event_id = data.get("event_id")
     if not isinstance(event_id, str) or not event_id:
         raise InvalidPayload("event_id missing")
-    start_time = _parse_time(data.get("start_time"))
+    occurrence = data.get("occurrence_start")
+    # For a recurring event the docs don't say whether start_time is this
+    # occurrence or the start of the series; occurrence_start is unambiguous.
+    start_time = _parse_time(occurrence or data.get("start_time"))
     minutes = data.get("reminder_minutes")
     reminder_minutes = (
         minutes if isinstance(minutes, int) and not isinstance(minutes, bool) else None
     )
-    occurrence = data.get("occurrence_start")
 
     # Present and signed: verify_signature rejects a delivery without it.
     delivery_id = _header(headers, "X-Delivery-Id") or ""
@@ -151,17 +153,23 @@ def parse_reminder(
 
 
 def _lead_time(minutes: int | None, start: datetime, now: datetime) -> str:
-    if minutes is None:
-        minutes = max(0, round((start - now).total_seconds() / 60))
-    if minutes < 60:
-        return f"in {minutes} minute{'s' if minutes != 1 else ''}"
-    if minutes < 1440 and minutes % 60 == 0:
-        hours = minutes // 60
-        return f"in {hours} hour{'s' if hours != 1 else ''}"
+    """Time left until ``start``, e.g. ``"in 10 minutes"``.
+
+    The configured lead time is used only while it is still true (within a
+    minute, so a few seconds of delivery delay don't turn "tomorrow" into
+    "in 23 hours 59 minutes"); a delivery retried later gets the real figure.
+    """
+    remaining = max(1, round((start - now).total_seconds() / 60))
+    if not minutes or abs(remaining - minutes) > 1:
+        minutes = remaining
     if minutes % 1440 == 0:
         days = minutes // 1440
         return "tomorrow" if days == 1 else f"in {days} days"
-    return f"in {minutes} minutes"
+    hours, rest = divmod(minutes, 60)
+    if minutes < 120 and rest:
+        return f"in {minutes} minute{'s' if minutes != 1 else ''}"
+    phrase = f"in {hours} hour{'s' if hours != 1 else ''}"
+    return f"{phrase} {rest} minute{'s' if rest != 1 else ''}" if rest else phrase
 
 
 def format_reminder(
@@ -175,12 +183,16 @@ def format_reminder(
     current = (now or datetime.now(tz)).astimezone(tz)
     clock = local.strftime("%I:%M %p").lstrip("0")
     when = clock if local.date() == current.date() else f"{local:%a %b} {local.day}, {clock}"
-    lead = _lead_time(notice.reminder_minutes, notice.start_time, current)
+    if notice.start_time <= current:
+        # Chronary retries for hours after an outage, so this can be late.
+        status = "already started"
+    else:
+        status = f"starts {_lead_time(notice.reminder_minutes, notice.start_time, current)}"
     prefix = "[test] " if notice.is_test else ""
 
-    plain = f"{prefix}⏰ {notice.title} starts {lead} ({when})"
+    plain = f"{prefix}⏰ {notice.title} {status} ({when})"
     v2 = (
-        f"{escape_v2(prefix)}⏰ *{escape_v2(notice.title)}* starts {escape_v2(lead)} "
+        f"{escape_v2(prefix)}⏰ *{escape_v2(notice.title)}* {escape_v2(status)} "
         f"\\({escape_v2(when)}\\)"
     )
     return v2, plain
