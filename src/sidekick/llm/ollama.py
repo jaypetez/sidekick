@@ -86,7 +86,7 @@ class OllamaClient(LLMClient):
             "options": options,
         }
         if keep_alive:
-            chat_kwargs["keep_alive"] = keep_alive
+            chat_kwargs["keep_alive"] = _keep_alive(keep_alive.strip())
 
         try:
             response = await client.chat(**chat_kwargs)
@@ -122,6 +122,14 @@ class OllamaClient(LLMClient):
                     f"OLLAMA_BASE_URL is not a valid URL: {mask_url_credentials(self._base_url)}"
                 ) from None
         return self._client
+
+
+def _keep_alive(value: str) -> str | int:
+    """Ollama reads text as a duration with a unit; a bare number must be a number."""
+    try:
+        return int(value)
+    except ValueError:
+        return value
 
 
 # ----------------------------------------------------------------------

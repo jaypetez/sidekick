@@ -69,10 +69,10 @@ def test_get_int_returns_default_on_garbage(monkeypatch):
 
 
 def test_get_bool_treats_truthy_strings_as_true():
-    runtime_config.set_value("OLLAMA_KEEP_ALIVE", "true")
-    assert runtime_config.get_bool("OLLAMA_KEEP_ALIVE") is True
-    runtime_config.set_value("OLLAMA_KEEP_ALIVE", "no")
-    assert runtime_config.get_bool("OLLAMA_KEEP_ALIVE") is False
+    runtime_config.set_value("CLAUDE_MODEL", "true")
+    assert runtime_config.get_bool("CLAUDE_MODEL") is True
+    runtime_config.set_value("CLAUDE_MODEL", "no")
+    assert runtime_config.get_bool("CLAUDE_MODEL") is False
 
 
 def test_as_dict_redacts_secrets():

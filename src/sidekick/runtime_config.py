@@ -88,6 +88,8 @@ DEFAULT_TIMEZONE: Final = "America/Chicago"
 # at startup; pin_timezone() holds everything else to the same value).
 RESTART_REQUIRED_KEYS: Final[frozenset[str]] = frozenset({"TIMEZONE"})
 
+# What Ollama accepts for ``keep_alive``: seconds, or a duration such as "1h30m".
+_KEEP_ALIVE_RE = re.compile(r"-?\d+|[-+]?(?:\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))+")
 _HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 
 
@@ -270,6 +272,11 @@ def validate(key: str, value: str) -> None:
             int(value)
         except ValueError as exc:
             raise ConfigError(f"{key} must be an integer") from exc
+    elif key == "OLLAMA_KEEP_ALIVE" and not _KEEP_ALIVE_RE.fullmatch(value.strip()):
+        raise ConfigError(
+            "OLLAMA_KEEP_ALIVE must be a duration such as 5m or 24h, a number of seconds, "
+            "or -1 to keep the model loaded"
+        )
     elif key in URL_KEYS and has_masked_credentials(value):
         # Never store the mask, and never fill the saved password in for a
         # different URL: that would send it to whatever host was typed.
