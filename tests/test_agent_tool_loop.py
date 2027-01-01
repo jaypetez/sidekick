@@ -71,6 +71,33 @@ async def test_process_message_routes_mcp_tool_to_session():
     assert llm.chat.await_count == 2
 
 
+def _text_and_tool_response(text: str) -> SimpleNamespace:
+    response = _tool_use_response("remember", {"text": "prefers mornings"})
+    response.content.insert(0, SimpleNamespace(type="text", text=text))
+    return response
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("ending", "expected"),
+    [
+        (SimpleNamespace(stop_reason="end_turn", content=[]), "Friday: dentist at 2pm."),
+        (_text_response("Noted!"), "Friday: dentist at 2pm.\n\nNoted!"),
+        (_text_response("Friday: dentist at 2pm."), "Friday: dentist at 2pm."),
+        (SimpleNamespace(stop_reason="refusal", content=[]), "Friday: dentist at 2pm."),
+    ],
+    ids=["nothing", "short", "repeated", "refusal"],
+)
+async def test_answer_next_to_a_tool_call_is_returned(ending, expected):
+    llm = MagicMock()
+    llm.chat = AsyncMock(side_effect=[_text_and_tool_response("Friday: dentist at 2pm."), ending])
+    agent = _make_agent(llm=llm)
+    agent.session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[], isError=False))
+
+    assert await agent.process_message(42, "What's on Friday? I prefer mornings.") == expected
+    assert agent.conversation_history[42][-1]["role"] == "assistant"
+
+
 @pytest.mark.asyncio
 async def test_process_message_routes_local_reminder_tool():
     """A tool name in LOCAL_REMINDER_TOOLS is handled in-process, not via MCP."""

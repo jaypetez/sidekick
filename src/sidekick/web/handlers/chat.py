@@ -18,6 +18,7 @@ from typing import Any
 import aiohttp_jinja2
 from aiohttp import web
 
+from ...agent import NO_RESPONSE
 from ...llm import LLMUnavailableError
 from ...logging_setup import redact_error
 from ...ratelimit import get_default_limiter
@@ -59,7 +60,7 @@ def _history_pairs(agent: Any) -> list[dict[str, str]]:
             if text and current_user is not None:
                 pairs.append({"user": current_user, "assistant": text})
                 current_user = None
-            elif text:
+            elif text and text != NO_RESPONSE:  # it follows the answer already shown
                 pairs.append({"user": "", "assistant": text})
     return pairs
 

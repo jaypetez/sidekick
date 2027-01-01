@@ -139,7 +139,8 @@ local date and time from today's date and the current time, and give it as \
 YYYY-MM-DDTHH:MM. Never turn a one-time request into a recurring reminder.
 
 Help users view, add, edit, and delete calendar events using natural language. \
-Keep responses concise and friendly.
+Keep responses concise and friendly. Everything you write is shown to the user, also \
+text next to a tool call, so don't announce or describe your tool calls.
 
 When listing events, format them clearly with day, date, time, and title.
 For "when am I free?" or "find me an hour on Thursday", call find_free_time rather \
@@ -248,6 +249,11 @@ def _storable(content: list[Any]) -> list[Any]:
     plain dicts. The SDK's own blocks already work with both providers.
     """
     return [dict(vars(b)) if isinstance(b, SimpleNamespace) else b for b in content]
+
+
+def _join_texts(texts: list[str]) -> str:
+    """Join the texts of one turn, leaving out blanks and word-for-word repeats."""
+    return "\n\n".join(dict.fromkeys(t for t in texts if t))
 
 
 class SidekickAgent:
@@ -429,6 +435,9 @@ class SidekickAgent:
         """
         system = self.system_prompt()
         turn_start = len(history) - 1  # the new user message
+        # Text written in the same message as a tool call. It can be the whole
+        # answer ("Friday: dentist at 2pm" next to a ``remember`` call).
+        said: list[str] = []
 
         for _ in range(MAX_TOOL_ITERATIONS):
             try:
@@ -455,13 +464,14 @@ class SidekickAgent:
                     # after tool results.
                     logger.warning("LLM ended its turn without any text")
                     history.append({"role": "assistant", "content": NO_RESPONSE})
-                    return NO_RESPONSE
+                    return _join_texts(said) or NO_RESPONSE
                 history.append({"role": "assistant", "content": _storable(response.content)})
-                return text
+                return _join_texts([*said, text])
 
             if response.stop_reason == "tool_use":
                 # Append the full assistant message (text + tool_use blocks),
                 # then all tool results in a single user message.
+                said.append(self._extract_text(response.content))
                 history.append({"role": "assistant", "content": _storable(response.content)})
                 history.append({"role": "user", "content": await self._run_tools(response)})
                 continue
@@ -473,9 +483,8 @@ class SidekickAgent:
             logger.warning("LLM stopped with stop_reason=%s", response.stop_reason)
             if response.stop_reason == "max_tokens":
                 text = f"{text}\n\n{CUT_OFF_NOTE}".strip()
-            text = text or NO_RESPONSE
-            history.append({"role": "assistant", "content": text})
-            return text
+            history.append({"role": "assistant", "content": text or NO_RESPONSE})
+            return _join_texts([*said, text]) or NO_RESPONSE
 
         logger.warning("Tool loop hit MAX_TOOL_ITERATIONS=%d", MAX_TOOL_ITERATIONS)
         text = (
@@ -483,7 +492,7 @@ class SidekickAgent:
             "Could you rephrase or break the request into smaller steps?"
         )
         history.append({"role": "assistant", "content": text})
-        return text
+        return _join_texts([*said, text])
 
     async def _call_llm(self, system: str, messages: list[dict[str, Any]]) -> Any:
         return await self.llm.chat(
