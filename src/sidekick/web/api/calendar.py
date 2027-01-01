@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...calendar.base import RecurringEventError
 from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
 from ...services import calendar as calendar_service
@@ -73,6 +74,7 @@ async def update(request: web.Request) -> web.Response:
     body = await request.json()
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
+    whole_series = body.pop("whole_series", False) is True
     if not body:
         return error("missing_field", "at least one field must be provided", status=400)
     unknown = [k for k in body if k not in calendar_service.UPDATABLE_FIELDS]
@@ -86,7 +88,11 @@ async def update(request: web.Request) -> web.Response:
     if empty:
         return error("invalid_field", f"cannot be empty: {', '.join(empty)}", status=400)
     try:
-        result = await calendar_service.update_event(provider, event_id, **fields)
+        result = await calendar_service.update_event(
+            provider, event_id, whole_series=whole_series, **fields
+        )
+    except RecurringEventError as exc:
+        return error("recurring_event", str(exc), status=409)
     except Exception as exc:
         logger.exception("update_event failed for %s", event_id)
         return error("provider_error", redact_error(exc), status=502)
@@ -97,7 +103,14 @@ async def delete(request: web.Request) -> web.Response:
     provider = _provider(request)
     event_id = request.match_info["id"]
     try:
-        result = await calendar_service.delete_event(provider, event_id)
+        result = await calendar_service.delete_event(
+            provider,
+            event_id,
+            occurrence_start=request.query.get("occurrence_start"),
+            whole_series=request.query.get("whole_series") == "true",
+        )
+    except RecurringEventError as exc:
+        return error("recurring_event", str(exc), status=409)
     except Exception as exc:
         logger.exception("delete_event failed for %s", event_id)
         return error("provider_error", redact_error(exc), status=502)

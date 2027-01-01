@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+from sidekick.calendar.base import RecurringEventError
 from sidekick.calendar.chronary import MAX_EVENTS
 from sidekick.web import make_app
 
@@ -251,3 +252,39 @@ async def test_index_shows_all_events_or_says_truncated(
     body = await (await cal_client.get("/events?days=90")).text()
     assert f"Event {count - 1}." in body
     assert ("There may be more" in body) is truncated
+
+
+@pytest.mark.asyncio
+async def test_recurring_rows_delete_one_occurrence_or_the_series(cal_client, calendar_provider):
+    calendar_provider.list_events.return_value[0]["occurrence_start"] = "2026-05-24T14:00:00Z"
+    body = await (await cal_client.get("/events")).text()
+    assert 'name="occurrence_start" value="2026-05-24T14:00:00Z"' in body
+    assert "Delete this one" in body
+    assert "Delete series" in body
+
+    for data in ({"occurrence_start": "2026-05-24T14:00:00Z"}, {"whole_series": "true"}):
+        await cal_client.post("/events/evt_1/delete", data=data, allow_redirects=False)
+    assert [c.args[0] for c in calendar_provider.delete_event.call_args_list] == [
+        {"event_id": "evt_1", "occurrence_start": "2026-05-24T14:00:00Z"},
+        {"event_id": "evt_1", "whole_series": True},
+    ]
+
+
+@pytest.mark.asyncio
+async def test_recurring_event_is_refused_with_409(cal_client, calendar_provider):
+    calendar_provider.update_event.side_effect = RecurringEventError("is a recurring series")
+    calendar_provider.delete_event.side_effect = RecurringEventError("is a recurring series")
+    resp = await cal_client.post("/events/evt_1", data={"summary": "x"}, allow_redirects=False)
+    assert resp.status == 409
+    resp = await cal_client.post("/events/evt_1/delete", allow_redirects=False)
+    assert resp.status == 409
+
+
+@pytest.mark.asyncio
+async def test_edit_form_can_change_a_whole_series(cal_client, calendar_provider):
+    await cal_client.post(
+        "/events/evt_1", data={"summary": "x", "whole_series": "true"}, allow_redirects=False
+    )
+    calendar_provider.update_event.assert_called_once_with(
+        {"event_id": "evt_1", "summary": "x", "whole_series": True}
+    )

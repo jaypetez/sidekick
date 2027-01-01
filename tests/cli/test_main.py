@@ -307,6 +307,22 @@ def test_events_list_warns_when_truncated(capsys):
         assert ("more events" in capsys.readouterr().err) is truncated
 
 
+def test_events_rm_selects_occurrence_or_series():
+    for extra, query in (
+        ([], {}),
+        (
+            ["--occurrence", "2026-11-17T16:00:00+00:00"],
+            {"occurrence_start": "2026-11-17T16:00:00+00:00"},
+        ),
+        (["--series"], {"whole_series": "true"}),
+    ):
+        code, requests = _run(["events", "rm", "evt_1", *extra], {"status": "deleted"})
+        assert code == 0
+        request = requests[-1]
+        assert request.method == "DELETE"
+        assert dict(request.url.params) == query
+
+
 def test_settings_test_llm_renders_reply(capsys):
     code, _ = _run(
         ["settings", "test-llm"],

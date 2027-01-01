@@ -19,6 +19,7 @@ import aiohttp_jinja2
 from aiohttp import web
 
 from ... import runtime_config, timefmt
+from ...calendar.base import RecurringEventError
 from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
 from ..helpers import run_sync
@@ -117,9 +118,13 @@ async def update(request: web.Request) -> web.Response:
 
     if len(args) == 1:  # only event_id — nothing to update
         raise web.HTTPBadRequest(reason="at least one field must be provided")
+    if form.get("whole_series") == "true":
+        args["whole_series"] = True
 
     try:
         await run_sync(provider.update_event, args)
+    except RecurringEventError as exc:
+        raise web.HTTPConflict(text=str(exc)) from exc
     except Exception as exc:
         logger.exception("update_event failed for id %s", event_id)
         raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
@@ -129,8 +134,17 @@ async def update(request: web.Request) -> web.Response:
 async def delete(request: web.Request) -> web.Response:
     provider = _provider(request)
     event_id = request.match_info["id"]
+    form = await request.post()
+    args: dict[str, Any] = {"event_id": event_id}
+    occurrence_start = str(form.get("occurrence_start", "")).strip()
+    if occurrence_start:
+        args["occurrence_start"] = occurrence_start
+    if form.get("whole_series") == "true":
+        args["whole_series"] = True
     try:
-        await run_sync(provider.delete_event, {"event_id": event_id})
+        await run_sync(provider.delete_event, args)
+    except RecurringEventError as exc:
+        raise web.HTTPConflict(text=str(exc)) from exc
     except Exception as exc:
         logger.exception("delete_event failed for id %s", event_id)
         raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc

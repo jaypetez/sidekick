@@ -115,7 +115,7 @@ def _paging_client(total: int) -> MagicMock:
     events = [_event(i) for i in range(total)]
     client = MagicMock()
 
-    def list_page(calendar_id, *, start_after, start_before, limit, offset=None):
+    def list_page(calendar_id, *, start_after, start_before, limit, offset=None, **_):
         start = offset or 0
         return SimpleNamespace(data=events[start : start + limit], total=total)
 

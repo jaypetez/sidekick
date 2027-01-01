@@ -28,8 +28,20 @@
       <td>
         <form method="post" action="/events/{{ e.id|urlencode }}/delete" style="display:inline">
           <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          {% if e.occurrence_start %}
+          <input type="hidden" name="occurrence_start" value="{{ e.occurrence_start }}">
+          <button type="submit" class="danger">Delete this one</button>
+          {% else %}
           <button type="submit" class="danger">Delete</button>
+          {% endif %}
         </form>
+        {% if e.occurrence_start %}
+        <form method="post" action="/events/{{ e.id|urlencode }}/delete" style="display:inline" onsubmit="return confirm('Delete every occurrence of this recurring event?')">
+          <input type="hidden" name="_csrf" value="{{ csrf_token }}">
+          <input type="hidden" name="whole_series" value="true">
+          <button type="submit" class="danger">Delete series</button>
+        </form>
+        {% endif %}
       </td>
     </tr>
     {% endfor %}
@@ -63,6 +75,7 @@
     <div class="field"><label>End (ISO 8601)</label><input name="end_datetime"></div>
     <div class="field"><label>Description</label><textarea name="description" rows="2"></textarea></div>
     <div class="field"><label>Location</label><input name="location"></div>
+    <div class="field"><label><input type="checkbox" name="whole_series" value="true"> Recurring event: change every occurrence</label></div>
     <button type="submit">Apply changes</button>
   </form>
 </section>

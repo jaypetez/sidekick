@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+from sidekick.calendar.base import RecurringEventError
 from sidekick.calendar.chronary import MAX_EVENTS
 from sidekick.web import make_app
 
@@ -160,3 +161,30 @@ async def test_list_events_returns_all_or_says_truncated(
     data = (await (await cal_client.get("/api/events?days=90")).json())["data"]
     assert len(data["events"]) == count
     assert data["truncated"] is truncated
+
+
+@pytest.mark.asyncio
+async def test_recurring_event_is_refused_with_409(cal_client, calendar_provider):
+    calendar_provider.update_event.side_effect = RecurringEventError("is a recurring series")
+    calendar_provider.delete_event.side_effect = RecurringEventError("is a recurring series")
+    for resp in (
+        await cal_client.patch("/api/events/evt_1", json={"summary": "x"}),
+        await cal_client.delete("/api/events/evt_1"),
+    ):
+        assert resp.status == 409
+        assert (await resp.json())["error"]["code"] == "recurring_event"
+
+
+@pytest.mark.asyncio
+async def test_recurring_event_choices_reach_the_provider(cal_client, calendar_provider):
+    await cal_client.patch("/api/events/evt_1", json={"summary": "x", "whole_series": True})
+    calendar_provider.update_event.assert_called_once_with(
+        {"event_id": "evt_1", "whole_series": True, "summary": "x"}
+    )
+
+    await cal_client.delete("/api/events/evt_1?occurrence_start=2026-11-18T00:00:00Z")
+    await cal_client.delete("/api/events/evt_1?whole_series=true")
+    assert [c.args[0] for c in calendar_provider.delete_event.call_args_list] == [
+        {"event_id": "evt_1", "occurrence_start": "2026-11-18T00:00:00Z"},
+        {"event_id": "evt_1", "whole_series": True},
+    ]

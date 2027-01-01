@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import sys
 from typing import Any
+from urllib.parse import urlencode
 
 from ..client import ApiClient, path_segment
 from ..format import emit_json, emit_kv, emit_table
@@ -28,6 +29,15 @@ def register(parent: argparse._SubParsersAction[Any]) -> None:
 
     rm = sub.add_parser("rm", help="delete an event by id")
     rm.add_argument("event_id")
+    which = rm.add_mutually_exclusive_group()
+    which.add_argument(
+        "--occurrence",
+        metavar="OCCURRENCE_START",
+        help="recurring event: delete only this occurrence (occurrence_start from `events list`)",
+    )
+    which.add_argument(
+        "--series", action="store_true", help="recurring event: delete every occurrence"
+    )
     rm.set_defaults(handler=_rm)
 
 
@@ -36,7 +46,9 @@ def _list(client: ApiClient, args: argparse.Namespace) -> None:
     if args.json:
         emit_json(data)
         return
-    emit_table(data.get("events", []), ["id", "summary", "start", "end", "location"])
+    emit_table(
+        data.get("events", []), ["id", "summary", "start", "end", "location", "occurrence_start"]
+    )
     if data.get("truncated"):
         sys.stderr.write("There may be more events; use a smaller --days to see them all.\n")
 
@@ -59,7 +71,12 @@ def _add(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _rm(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.delete(f"/api/events/{path_segment(args.event_id)}")
+    path = f"/api/events/{path_segment(args.event_id)}"
+    if args.occurrence:
+        path += "?" + urlencode({"occurrence_start": args.occurrence})
+    elif args.series:
+        path += "?whole_series=true"
+    data = client.delete(path)
     if args.json:
         emit_json(data)
         return

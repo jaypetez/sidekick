@@ -67,7 +67,12 @@ class MCPServer:
             return [
                 types.Tool(
                     name="list_events",
-                    description="List upcoming calendar events in a date range.",
+                    description=(
+                        "List calendar events in a date range of at most 365 days. Each "
+                        "occurrence of a recurring series is listed separately, but all of "
+                        "them have the same id: recurring_event_id is set, and "
+                        "occurrence_start tells them apart."
+                    ),
                     inputSchema={
                         "type": "object",
                         "properties": {
@@ -127,7 +132,13 @@ class MCPServer:
                 ),
                 types.Tool(
                     name="update_event",
-                    description="Update an existing calendar event. Provide the event_id and only the fields you want to change.",
+                    description=(
+                        "Update an existing calendar event. Provide the event_id and only the "
+                        "fields you want to change. Recurring events (recurring_event_id is set) "
+                        "can only be updated as a whole series. To change just one occurrence, "
+                        "delete it with delete_event and its occurrence_start, then create a new "
+                        "event in its place."
+                    ),
                     inputSchema={
                         "type": "object",
                         "properties": {
@@ -153,20 +164,48 @@ class MCPServer:
                             },
                             "description": {"type": "string"},
                             "location": {"type": "string"},
+                            "whole_series": {
+                                "type": "boolean",
+                                "description": (
+                                    "Recurring events only: true to change every occurrence. Set "
+                                    "it only if the user clearly asked for that. New times must "
+                                    "then be on the date of the series' first occurrence."
+                                ),
+                            },
                         },
                         "required": ["event_id"],
                     },
                 ),
                 types.Tool(
                     name="delete_event",
-                    description="Delete a calendar event by its ID.",
+                    description=(
+                        "Delete a calendar event by its ID. For a recurring event "
+                        "(recurring_event_id is set), also give occurrence_start to delete one "
+                        "occurrence, or whole_series to delete all of them. If it isn't clear "
+                        "which one the user means, ask first."
+                    ),
                     inputSchema={
                         "type": "object",
                         "properties": {
                             "event_id": {
                                 "type": "string",
                                 "description": "The calendar event ID to delete",
-                            }
+                            },
+                            "occurrence_start": {
+                                "type": "string",
+                                "description": (
+                                    "Recurring events only: the occurrence to delete, exactly as "
+                                    "occurrence_start was given by list_events"
+                                ),
+                            },
+                            "whole_series": {
+                                "type": "boolean",
+                                "description": (
+                                    "Recurring events only: true to delete every occurrence, "
+                                    "past and future. Set it only if the user clearly asked for "
+                                    "that."
+                                ),
+                            },
                         },
                         "required": ["event_id"],
                     },

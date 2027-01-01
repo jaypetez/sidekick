@@ -68,8 +68,12 @@ async def create_event(
     return dict(result) if isinstance(result, dict) else {"result": result}
 
 
-async def update_event(provider: Any, event_id: str, **fields: str) -> dict[str, Any]:
+async def update_event(
+    provider: Any, event_id: str, *, whole_series: bool = False, **fields: str
+) -> dict[str, Any]:
     args: dict[str, Any] = {"event_id": event_id}
+    if whole_series:
+        args["whole_series"] = True
     for key in UPDATABLE_FIELDS:
         if key in fields:  # an empty string clears the field
             args[key] = fields[key]
@@ -77,6 +81,17 @@ async def update_event(provider: Any, event_id: str, **fields: str) -> dict[str,
     return dict(result) if isinstance(result, dict) else {"result": result}
 
 
-async def delete_event(provider: Any, event_id: str) -> dict[str, Any]:
-    result = await run_sync(provider.delete_event, {"event_id": event_id})
+async def delete_event(
+    provider: Any,
+    event_id: str,
+    *,
+    occurrence_start: str | None = None,
+    whole_series: bool = False,
+) -> dict[str, Any]:
+    args: dict[str, Any] = {"event_id": event_id}
+    if occurrence_start:
+        args["occurrence_start"] = occurrence_start
+    if whole_series:
+        args["whole_series"] = True
+    result = await run_sync(provider.delete_event, args)
     return dict(result) if isinstance(result, dict) else {"result": result}
