@@ -14,6 +14,7 @@ In Docker the image's entrypoint is ``sidekick``, so override it:
 import json
 import os
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,26 @@ def main() -> None:
         )
         sys.exit(1)
 
+    # Same file the agent reads (honors CONFIG_FILE / SIDEKICK_CONFIG_DIR).
+    config_path = Path(paths.personality_file())
+    # Before creating anything in Chronary: every failed run would leave another
+    # agent and calendar there.
+    try:
+        config_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=config_path.parent):
+            pass
+        if config_path.exists() and not os.access(config_path, os.R_OK | os.W_OK):
+            raise PermissionError(f"no access to {config_path}")
+    except OSError as exc:
+        print(f"Can't write to {config_path.parent}: {exc}", file=sys.stderr)
+        print(
+            "Nothing was created. With Docker, give the container's user the data folder:\n"
+            "  docker compose run --rm --user root --entrypoint chown sidekick "
+            "-R app:app /home/app/.config/sidekick",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     client = Chronary(api_key=api_key)
     timezone = os.getenv("TIMEZONE", "America/Chicago")
 
@@ -67,10 +88,6 @@ def main() -> None:
     )
     calendar_id = _id_of(calendar)
     print(f"  calendar_id = {calendar_id}")
-
-    # Same file the agent reads (honors CONFIG_FILE / SIDEKICK_CONFIG_DIR).
-    config_path = Path(paths.personality_file())
-    config_path.parent.mkdir(parents=True, exist_ok=True)
 
     existing: dict[str, Any] = {}
     if config_path.exists():

@@ -83,6 +83,23 @@ def test_main_creates_agent_and_calendar(monkeypatch, tmp_path, capsys):
     assert "CHRONARY_CALENDAR_ID=cal_456" in out
 
 
+def test_main_creates_nothing_if_the_config_dir_is_not_writable(monkeypatch, tmp_path, capsys):
+    monkeypatch.setenv("CHRONARY_API_KEY", "chr_sk_test")
+    monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(tmp_path))
+    client = _fake_chronary(monkeypatch)
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("tempfile.TemporaryFile", denied)  # as root, chmod wouldn't do
+    with pytest.raises(SystemExit) as exc:
+        init_cli.main()
+    assert exc.value.code == 1
+    client.agents.create.assert_not_called()
+    err = capsys.readouterr().err
+    assert "Nothing was created" in err and "chown" in err
+
+
 def test_main_handles_dict_response_shape(monkeypatch, tmp_path):
     """Chronary SDK objects may be dicts in some versions; tolerate both."""
     monkeypatch.setenv("CHRONARY_API_KEY", "chr_sk_test")

@@ -39,19 +39,23 @@ cp examples/01-local-ollama-docker/.env.example .env
 # 3. Open .env and paste your Chronary API key into CHRONARY_API_KEY.
 #    Leave the AGENT_ID and CALENDAR_ID alone for the moment — the next step prints them.
 
-# 4. Bootstrap Chronary. This creates an agent + calendar tied to your key
+# 4. Give the container's user the data folder. On Linux, Docker creates
+#    ./data/sidekick as root and the container runs as another user.
+docker compose run --rm --user root --entrypoint chown sidekick -R app:app /home/app/.config/sidekick
+
+# 5. Bootstrap Chronary. This creates an agent + calendar tied to your key
 #    and prints the IDs to paste back into .env. --entrypoint is required:
 #    the image's default entrypoint starts the bot instead.
 docker compose run --rm --entrypoint sidekick-init sidekick
 #   → copy the printed CHRONARY_AGENT_ID and CHRONARY_CALENDAR_ID into .env
 
-# 5. Bring up the stack with the ollama profile.
+# 6. Bring up the stack with the ollama profile.
 docker compose --profile ollama up -d
 
-# 6. Pull the model into the ollama volume (~9GB, one-time download).
+# 7. Pull the model into the ollama volume (~9GB, one-time download).
 docker compose --profile ollama exec ollama ollama pull qwen2.5:14b
 
-# 7. Open http://localhost:8080 in your browser. You'll land on a sign-in
+# 8. Open http://localhost:8080 in your browser. You'll land on a sign-in
 #    page: paste the SIDEKICK_WEB_AUTH_TOKEN value. The session lasts 7 days.
 #    Chat:      http://localhost:8080/chat
 #    Dashboard: http://localhost:8080/
