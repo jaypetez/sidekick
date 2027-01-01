@@ -212,13 +212,17 @@ your use case.
 - **Logs are unstructured**. The redaction filter in
   `src/sidekick/logging_setup.py` scrubs log messages and tracebacks. It
   covers values after common secret keywords (`api_key`, `token`, `secret`,
-  `password`, `authorization`, `bearer`), including quoted JSON or dict
-  keys and `Authorization: Bearer …` headers, credentials embedded in
-  URLs, and bare Telegram bot tokens. The traceback `sidekick` prints when
-  an uncaught error ends the process is scrubbed the same way. It is
-  best-effort: arbitrary base64 blobs are not redacted, an ordinary word
-  after a keyword may be, and the MCP subprocess, `sidekick-init` and
-  `sidekick-webhook` don't install it.
+  `secret_key`, `password`, `authorization`, `bearer`), including quoted
+  JSON or dict keys, lists, header tuples and `Authorization: Bearer …`
+  headers; `user:password@` in URLs that start with a scheme; and bare
+  Telegram bot tokens. The traceback `sidekick` prints when an uncaught
+  error ends the process is scrubbed the same way, and so is the text of
+  calendar, task store and LLM errors shown in the dashboard, returned by
+  `/api`, or passed to the LLM as a tool result. It is best-effort:
+  arbitrary base64 blobs and URL passwords with an unescaped `/`, `?`, `#`
+  or quote are not redacted, and an ordinary word after a keyword may be.
+  The logs of the MCP subprocess, `sidekick-init` and `sidekick-webhook`
+  are not scrubbed.
 
 ## Reporting vulnerabilities
 

@@ -110,3 +110,18 @@ async def test_delete_list(tasks_client, task_store):
     resp = await tasks_client.delete("/api/tasks/Costco")
     assert resp.status == 200
     task_store.delete_task_list.assert_called_once_with({"list_name": "Costco"})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "call", "body"),
+    [
+        ("/api/tasks/Costco/items", "add_tasks", {"titles": ["eggs"]}),
+        ("/api/tasks/Costco/clear-completed", "clear_completed", {}),
+    ],
+)
+async def test_store_errors_are_redacted(tasks_client, task_store, path, call, body):
+    getattr(task_store, call).side_effect = RuntimeError("token=FAKEVALUE")
+    resp = await tasks_client.post(path, json=body)
+    assert resp.status == 502
+    assert (await resp.json())["error"]["message"] == "token=[REDACTED]"

@@ -6,7 +6,7 @@ keeping agent.py's tool-use loop functional.
 """
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -241,3 +241,13 @@ async def test_unusable_url_error_does_not_quote_the_password():
     with pytest.raises(RuntimeError, match="OLLAMA_BASE_URL is not a valid URL") as excinfo:
         await llm.chat(system="x", messages=[], tools=[])
     assert "hunter2" not in "".join(traceback.format_exception(excinfo.value))
+
+
+@pytest.mark.asyncio
+async def test_other_setup_errors_keep_their_own_message():
+    llm = OllamaClient(model="m", base_url="http://gpu-box:11434")
+    with (
+        patch("ollama.AsyncClient", side_effect=ImportError("the 'socksio' package is missing")),
+        pytest.raises(ImportError, match="socksio"),
+    ):
+        await llm.chat(system="x", messages=[], tools=[])

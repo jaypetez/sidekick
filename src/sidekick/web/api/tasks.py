@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ...services import tasks as tasks_service
 from .envelope import error, ok
 
@@ -46,7 +47,7 @@ async def add_item(request: web.Request) -> web.Response:
         await tasks_service.add_items(_store(request), list_name, titles)
     except Exception as exc:
         logger.exception("add_items failed for list %s", list_name)
-        return error("store_error", str(exc), status=502)
+        return error("store_error", redact_error(exc), status=502)
     return ok({"added": titles}, status=201)
 
 
@@ -74,7 +75,7 @@ async def clear_completed(request: web.Request) -> web.Response:
         await tasks_service.clear_completed(_store(request), list_name)
     except Exception as exc:
         logger.exception("clear_completed failed for list %s", list_name)
-        return error("store_error", str(exc), status=502)
+        return error("store_error", redact_error(exc), status=502)
     return ok({"list_name": list_name})
 
 

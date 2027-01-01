@@ -21,17 +21,21 @@ import traceback
 from types import TracebackType
 
 _SECRET_RE = re.compile(
-    r"(?i)(?P<key>api[-_]?key|token|secret|password|authorization|bearer)"
-    # ``key=``, ``key: ``, ``"key": `` (also backslash-escaped), or a plain
-    # space. Only spaces within a line count, so a source line that ends in
-    # "token" doesn't eat the next line of a traceback.
-    r"(?P<sep>(?:\\*['\"])?\s*[:=]\s*(?:b(?=['\"]))?|[^\S\r\n]+)"
+    r"(?i)(?P<key>api[-_]?key|api key(?: provided)?(?=\s*[:=])|token|secret(?:[-_]key)?"
+    r"|password|authorization|bearer)"
+    # ``key=``, ``key: ``, ``"key": `` (also backslash-escaped), ``"key", "``
+    # (a header tuple), or a plain space. Only spaces within a line count, so a
+    # source line that ends in "token" doesn't eat the next line of a traceback.
+    r"(?P<sep>(?:\\*['\"])?\s*[:=]\s*(?:b(?=['\"]))?|\\*['\"]\s*,\s*b?(?=\\*['\"])|[^\S\r\n]+)"
     r"(?:"
     # A quoted value runs to its closing quote, or to the end of the line if
     # the text was cut short.
     r"(?P<quote>\\*['\"])(?:(?!(?P=quote))(?:\\.|[^\\\r\n]))*(?:(?P=quote))?"
+    # A list of quoted values goes as a whole. ``REDACTED`` keeps a second pass
+    # from changing the text.
+    r"|\[(?:REDACTED|\s*b?\\*['\"][^\]\r\n]*)\]?"
     # A bare value is one word, after an optional auth scheme.
-    r"|(?P<scheme>(?:bearer|basic|digest|token)[^\S\r\n]+)?[^\s'\",;]+"
+    r"|(?P<scheme>(?:(?:bearer|basic|digest|token)[^\S\r\n]+)+)?[^\s'\",;]+"
     r")"
 )
 
@@ -58,6 +62,14 @@ def _redact(text: str) -> str:
     text = _SECRET_RE.sub(_redact_match, text)
     text = _URL_USERINFO_RE.sub(f"://{URL_MASK}@", text)
     return _TELEGRAM_TOKEN_RE.sub(lambda m: f"bot{m.group(1)}:[REDACTED]", text)
+
+
+def redact_error(exc: BaseException) -> str:
+    """``str(exc)`` with secrets removed, for error text that leaves the process.
+
+    A library's error can quote what it was given, such as a request header.
+    """
+    return _redact(str(exc))
 
 
 def mask_url_credentials(value: str) -> str:

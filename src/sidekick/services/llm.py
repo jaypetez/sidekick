@@ -11,6 +11,7 @@ import logging
 from typing import Any
 
 from ..llm import build_llm_client
+from ..logging_setup import redact_error
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +45,7 @@ async def probe(agent: Any, *, prompt: str = "Reply with the single word OK.") -
             max_tokens=32,
         )
     except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+        return {"ok": False, "error": redact_error(exc)}
 
     text_parts: list[str] = []
     for block in getattr(response, "content", []) or []:

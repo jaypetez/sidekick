@@ -19,6 +19,7 @@ from mcp.server import Server
 
 from . import runtime_config
 from .calendar.chronary import ChronaryProvider
+from .logging_setup import redact_error
 from .storage.sqlite_memory import SQLiteMemoryStore
 from .storage.sqlite_tasks import SQLiteTaskStore
 
@@ -398,7 +399,7 @@ class MCPServer:
                 logging.getLogger(__name__).error(
                     "Unexpected error calling %s: %s", name, e, exc_info=True
                 )
-                error = {"error": str(e)}
+                error = {"error": redact_error(e)}
                 return [types.TextContent(type="text", text=json.dumps(error))]
 
     def _dispatch(self, name: str, args: dict[str, Any]) -> dict[str, Any] | list[dict[str, Any]]:

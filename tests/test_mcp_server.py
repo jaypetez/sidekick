@@ -1,4 +1,8 @@
+import json
 from unittest.mock import MagicMock, patch
+
+import mcp.types as types
+import pytest
 
 from sidekick.mcp_server import MCPServer
 
@@ -60,3 +64,14 @@ def test_find_free_time_delegates_to_calendar():
 
     server._calendar.find_free_time.assert_called_once_with({"start_date": "2030-12-12"})
     assert result == {"free": []}
+
+
+@pytest.mark.asyncio
+async def test_tool_error_is_redacted():
+    """The result goes to the LLM and into the chat history."""
+    server = MCPServer()
+    handler = server.server.request_handlers[types.CallToolRequest]
+    params = types.CallToolRequestParams(name="list_task_lists", arguments={})
+    with patch.object(server, "_dispatch", side_effect=RuntimeError("Bearer FAKEVALUE")):
+        result = await handler(types.CallToolRequest(method="tools/call", params=params))
+    assert json.loads(result.root.content[0].text) == {"error": "Bearer [REDACTED]"}

@@ -71,7 +71,7 @@ SECRET_KEYS: Final[frozenset[str]] = frozenset(
 
 # Not secret as a whole, but may embed ``user:pass@``, which is masked whenever
 # the value is shown.
-URL_KEYS: Final[frozenset[str]] = frozenset({"OLLAMA_BASE_URL"})
+URL_KEYS: Final[frozenset[str]] = frozenset({"OLLAMA_BASE_URL", "SIDEKICK_API_URL"})
 
 
 class ConfigError(ValueError):

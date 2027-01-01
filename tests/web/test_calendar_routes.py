@@ -214,3 +214,25 @@ async def test_index_window_starts_on_users_today(cal_client, calendar_provider,
     await cal_client.get("/events?days=1")
     args = calendar_provider.list_events.call_args.args[0]
     assert args["start_date"] == "2026-11-19"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("path", "call"),
+    [
+        (None, "list_events"),
+        ("/events", "create_event"),
+        ("/events/evt_1", "update_event"),
+        ("/events/evt_1/delete", "delete_event"),
+    ],
+)
+async def test_provider_errors_are_redacted(cal_client, calendar_provider, path, call):
+    getattr(calendar_provider, call).side_effect = RuntimeError("rejected: Bearer FAKEVALUE")
+    if path is None:
+        resp = await cal_client.get("/events")
+    else:
+        event = {"summary": "x", "start_datetime": "a", "end_datetime": "b"}
+        resp = await cal_client.post(path, data=event)
+    shown = f"{resp.reason} {await resp.text()}"
+    assert "Bearer [REDACTED]" in shown
+    assert "FAKEVALUE" not in shown

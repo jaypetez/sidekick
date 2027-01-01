@@ -430,3 +430,15 @@ def test_all_day_event_dates_are_not_shifted():
     [e] = provider.list_events({"start_date": "2026-11-19", "end_date": "2026-11-19"})
     assert e["start"] == "2026-11-19T00:00:00Z"
     assert e["all_day"] is True
+
+
+def test_api_key_whitespace_is_stripped(monkeypatch):
+    import sys
+
+    from sidekick.calendar.chronary import _build_client
+
+    fake = SimpleNamespace(Chronary=MagicMock())
+    monkeypatch.setitem(sys.modules, "chronary", fake)
+    monkeypatch.setenv("CHRONARY_API_KEY", " fake-key ")
+    _build_client(None)
+    fake.Chronary.assert_called_once_with(api_key="fake-key")

@@ -168,3 +168,12 @@ def test_history_pairs_handles_dict_content_blocks():
     )
     pairs = _history_pairs(agent)
     assert pairs == [{"user": "hi", "assistant": "Hey."}]
+
+
+@pytest.mark.asyncio
+async def test_agent_error_is_redacted(chat_client, bot_data):
+    bot_data["agent"].process_message = AsyncMock(side_effect=RuntimeError("Bearer FAKEVALUE"))
+    resp = await chat_client.post("/chat", data={"message": "hi"}, headers={"HX-Request": "true"})
+    body = await resp.text()
+    assert "Bearer [REDACTED]" in body
+    assert "FAKEVALUE" not in body

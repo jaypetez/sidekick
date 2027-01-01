@@ -124,6 +124,15 @@ def test_httpx_logger_is_quiet_after_bot_import() -> None:
         r'{"password": "a\"FAKEVALUE"}',
         r'{"body": "{\"api_key\": \"FAKEVALUE\"}"}',
         '{"api_key": "FAKEVALUE',  # cut short
+        "Incorrect API key provided: FAKEVALUE",
+        "API key: FAKEVALUE",
+        "secret_key=FAKEVALUE",
+        "SECRET-KEY: 'FAKEVALUE'",
+        "[(b'x-api-key', b'FAKEVALUE')]",
+        '("token", "FAKEVALUE")',
+        "{'token': ['first', 'FAKEVALUE']}",
+        "{'token': [b'FAKEVALUE",  # cut short
+        "token: bearer token FAKEVALUE",
         "connecting to http://user:FAKEVALUE@gpu-box:11434/api",
     ],
 )
@@ -224,3 +233,34 @@ def test_mask_url_credentials(raw: str, shown: str) -> None:
 
     assert mask_url_credentials(raw) == shown
     assert mask_url_credentials(shown) == shown
+
+
+def test_redaction_of_lists_and_key_phrases_keeps_the_rest() -> None:
+    assert safe_repr("{'token': ['a', 'b'], 'n': 1}") == "{'token': [REDACTED], 'n': 1}"
+    assert safe_repr("The API key is not valid") == "The API key is not valid"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "token " * 20000,
+        "token: [" * 20000,
+        "token: ['" * 20000,
+        "'token', " * 20000,
+        "api key " * 20000,
+    ],
+)
+def test_redaction_time_does_not_explode(text: str) -> None:
+    import time
+
+    start = time.perf_counter()
+    safe_repr(text)
+    assert time.perf_counter() - start < 2
+
+
+def test_redact_error() -> None:
+    from sidekick.logging_setup import redact_error
+
+    exc = ValueError("Illegal header value b'Bearer FAKEVALUE '")
+    assert redact_error(exc) == "Illegal header value b'Bearer [REDACTED] '"
+    assert redact_error(ValueError("calendar not found")) == "calendar not found"

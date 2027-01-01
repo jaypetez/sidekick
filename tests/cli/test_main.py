@@ -276,3 +276,12 @@ def test_system_config_json(capsys):
     rc, _ = _run(["--json", "system", "config"], CONFIG_REPORT)
     assert rc == 0
     assert "SIDEKICK_WEB_PORT" in capsys.readouterr().out
+
+
+def test_help_masks_credentials_in_the_base_url(monkeypatch, capsys):
+    monkeypatch.setenv("SIDEKICK_API_URL", "http://user:hunter2@bot")
+    with pytest.raises(SystemExit):
+        cli_main.main(["--help"])
+    out = capsys.readouterr().out
+    assert "http://***@bot" in out
+    assert "hunter2" not in out

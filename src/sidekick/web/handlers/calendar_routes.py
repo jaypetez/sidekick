@@ -19,6 +19,7 @@ import aiohttp_jinja2
 from aiohttp import web
 
 from ... import runtime_config, timefmt
+from ...logging_setup import redact_error
 from ..helpers import run_sync
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ async def index(request: web.Request) -> dict[str, Any]:
         )
     except Exception as exc:
         logger.exception("list_events failed")
-        return {"events": [], "days": days, "error": str(exc)}
+        return {"events": [], "days": days, "error": redact_error(exc)}
     for event in events:
         event["when"] = timefmt.format_event_span(
             str(event.get("start") or ""),
@@ -87,7 +88,7 @@ async def create(request: web.Request) -> web.Response:
         await run_sync(provider.create_event, args)
     except Exception as exc:
         logger.exception("create_event failed")
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {exc}") from exc
+        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
     raise web.HTTPSeeOther(location="/events")
 
 
@@ -109,7 +110,7 @@ async def update(request: web.Request) -> web.Response:
         await run_sync(provider.update_event, args)
     except Exception as exc:
         logger.exception("update_event failed for id %s", event_id)
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {exc}") from exc
+        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
     raise web.HTTPSeeOther(location="/events")
 
 
@@ -120,5 +121,5 @@ async def delete(request: web.Request) -> web.Response:
         await run_sync(provider.delete_event, {"event_id": event_id})
     except Exception as exc:
         logger.exception("delete_event failed for id %s", event_id)
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {exc}") from exc
+        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
     raise web.HTTPSeeOther(location="/events")

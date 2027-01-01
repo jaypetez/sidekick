@@ -283,3 +283,10 @@ def test_unset_secret_with_fallback_explains_itself(monkeypatch):
     entries = _entries()
     assert entries["SIDEKICK_WEB_SESSION_SECRET"]["display"].startswith("auto-generated")
     assert "falls back" in entries["SIDEKICK_API_TOKEN"]["display"]
+
+
+def test_api_url_without_a_scheme_is_masked(monkeypatch):
+    monkeypatch.setenv("SIDEKICK_API_URL", "user:hunter2@bot:8080")
+    entries = [e for g in system.config_report() for e in g["settings"]]
+    entry = next(e for e in entries if e["key"] == "SIDEKICK_API_URL")
+    assert entry["value"] == entry["display"] == "***@bot:8080"

@@ -7,6 +7,7 @@ from typing import Any
 
 from aiohttp import web
 
+from ...logging_setup import redact_error
 from ...services import chat as chat_service
 from .envelope import error, ok
 
@@ -40,7 +41,7 @@ async def send(request: web.Request) -> web.Response:
         reply = await chat_service.send(agent, text, chat_id=chat_id)
     except Exception as exc:
         logger.exception("agent send failed")
-        return error("agent_error", str(exc), status=502)
+        return error("agent_error", redact_error(exc), status=502)
     return ok({"chat_id": chat_id, "user": text, "assistant": reply})
 
 

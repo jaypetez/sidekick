@@ -51,7 +51,7 @@ async def test_probe_returns_text_on_success():
 @pytest.mark.asyncio
 async def test_probe_returns_error_on_exception():
     agent = MagicMock()
-    agent.llm.chat = AsyncMock(side_effect=RuntimeError("connection refused"))
+    agent.llm.chat = AsyncMock(side_effect=RuntimeError("connection refused: Bearer FAKEVALUE"))
     result = await llm_service.probe(agent)
     assert result["ok"] is False
-    assert "connection refused" in result["error"]
+    assert result["error"] == "connection refused: Bearer [REDACTED]"

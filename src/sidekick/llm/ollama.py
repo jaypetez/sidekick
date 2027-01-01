@@ -99,11 +99,12 @@ class OllamaClient(LLMClient):
 
     def _get_client(self) -> Any:
         if self._client is None:
+            import httpx
             import ollama
 
             try:
                 self._client = ollama.AsyncClient(host=self._base_url)
-            except Exception:
+            except (ValueError, httpx.InvalidURL):
                 # Not chained: a URL parsing error can quote part of a password.
                 raise RuntimeError(
                     f"OLLAMA_BASE_URL is not a valid URL: {mask_url_credentials(self._base_url)}"
