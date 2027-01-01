@@ -115,7 +115,7 @@ class MCPServer:
                             },
                             "end_datetime": {
                                 "type": "string",
-                                "description": "End date/time in ISO 8601 format with timezone. For all-day events use YYYY-MM-DD.",
+                                "description": "End date/time in ISO 8601 format with timezone. For all-day events use YYYY-MM-DD, the day after the last day (April 15 to 16 ends on the 17th).",
                             },
                             "description": {
                                 "type": "string",
