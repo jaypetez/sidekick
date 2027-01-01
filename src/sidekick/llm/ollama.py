@@ -32,6 +32,13 @@ from .base import LLMClient, LLMConfigError
 
 logger = logging.getLogger(__name__)
 
+# The ollama library sets no limit, so a server that accepts a request and never
+# answers would hold the chat forever. Replies aren't streamed: the read limit
+# covers loading the model and writing the whole reply, which can take minutes
+# on a CPU-only machine.
+CONNECT_TIMEOUT_SECONDS = 10.0
+REPLY_TIMEOUT_SECONDS = 600.0
+
 
 class OllamaClient(LLMClient):
     def __init__(
@@ -55,6 +62,8 @@ class OllamaClient(LLMClient):
         tools: list[dict[str, Any]],
         max_tokens: int = 1024,
     ) -> Any:
+        import httpx
+
         client = self._get_client()
 
         oll_messages = [{"role": "system", "content": system}]
@@ -81,7 +90,7 @@ class OllamaClient(LLMClient):
 
         try:
             response = await client.chat(**chat_kwargs)
-        except TimeoutError as exc:
+        except (TimeoutError, httpx.TimeoutException) as exc:
             raise RuntimeError(
                 f"Ollama request timed out talking to {mask_url_credentials(self._base_url)} "
                 f"(model {self.model}). Is the server reachable and the model pulled?"
@@ -103,7 +112,10 @@ class OllamaClient(LLMClient):
             import ollama
 
             try:
-                self._client = ollama.AsyncClient(host=self._base_url)
+                self._client = ollama.AsyncClient(
+                    host=self._base_url,
+                    timeout=httpx.Timeout(REPLY_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
+                )
             except (ValueError, httpx.InvalidURL):
                 # Not chained: a URL parsing error can quote part of a password.
                 raise LLMConfigError(

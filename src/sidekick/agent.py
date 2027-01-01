@@ -302,6 +302,10 @@ class SidekickAgent:
 
     def clear_history(self, chat_id: int | str) -> None:
         self.conversation_history.pop(chat_id, None)
+        # A turn still waiting for the LLM keeps its own lock, so the next
+        # message doesn't queue behind it. Its result is discarded (see
+        # process_message).
+        self._chat_locks.pop(chat_id, None)
 
     def set_personality(self, style: str) -> str:
         """Set personality. Accepts a preset name or freeform text. Returns label."""

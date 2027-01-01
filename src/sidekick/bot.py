@@ -19,6 +19,7 @@ Run:
 """
 
 import asyncio
+import contextlib
 import logging
 import os
 import signal
@@ -292,6 +293,13 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         )
         return
 
+    # Started before the first network call: updates are handled concurrently, and
+    # two quick messages must reach the agent's per-chat queue in the order sent.
+    turn = asyncio.create_task(agent.process_message(chat_id, user_text))
+    turns: set[asyncio.Task[str]] = context.bot_data.setdefault(TELEGRAM_TURNS_KEY, set())
+    turns.add(turn)
+    turn.add_done_callback(turns.discard)
+
     # Best-effort: a network blip on the typing indicator must not drop the message.
     try:
         await context.bot.send_chat_action(chat_id=chat_id, action=ChatAction.TYPING)
@@ -299,7 +307,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         logger.warning("Could not send typing indicator to chat %d: %s", chat_id, exc)
 
     try:
-        reply = await agent.process_message(chat_id, user_text)
+        reply = await turn
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise  # this handler itself was cancelled
+        logger.warning("Shutting down before chat %d got its answer", chat_id)
+        with contextlib.suppress(TelegramError):
+            await update.message.reply_text(
+                "Sidekick is shutting down before I could answer. Please ask again in a moment."
+            )
+        return
     except LLMUnavailableError as exc:
         await update.message.reply_text(str(exc))
         return
@@ -745,6 +763,33 @@ async def _run_web_only() -> None:
 # Main
 # ---------------------------------------------------------------------------
 
+# Agent turns in progress for Telegram messages, in ``bot_data``.
+TELEGRAM_TURNS_KEY = "telegram_turns"
+
+# How long a turn may still run once shutdown starts. Kept short because the web
+# app and the MCP subprocess need the rest of `docker stop`'s 10 s.
+TURN_SHUTDOWN_GRACE_SECONDS = 1.5
+
+
+class SidekickApplication(Application[Any, Any, Any, Any, Any, Any]):
+    """PTB waits for every handler before it stops; don't let an LLM call hold it up."""
+
+    async def stop(self) -> None:
+        reaper = asyncio.create_task(_cancel_turns(self.bot_data))
+        try:
+            await super().stop()
+        finally:
+            reaper.cancel()
+
+
+async def _cancel_turns(bot_data: dict[str, Any]) -> None:
+    """After the grace period, keep cancelling turns (queued messages can start more)."""
+    await asyncio.sleep(TURN_SHUTDOWN_GRACE_SECONDS)
+    while True:
+        for turn in list(bot_data.get(TELEGRAM_TURNS_KEY) or ()):
+            turn.cancel()
+        await asyncio.sleep(0.1)
+
 
 def main() -> None:
     # An error that ends the process (a rejected bot token, say) bypasses logging.
@@ -759,7 +804,14 @@ def main() -> None:
         return
 
     application = (
-        Application.builder().token(token).post_init(post_init).post_shutdown(post_shutdown).build()
+        Application.builder()
+        .application_class(SidekickApplication)
+        .token(token)
+        # A slow turn must not hold up other chats, or /reset in its own.
+        .concurrent_updates(True)
+        .post_init(post_init)
+        .post_shutdown(post_shutdown)
+        .build()
     )
 
     application.add_handler(CommandHandler("start", handle_start))
