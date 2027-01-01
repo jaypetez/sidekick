@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from telegram.error import TimedOut
 
 # bot.py reads env at import; provide a dummy token so import succeeds even when
 # the host env doesn't set one.
@@ -141,6 +142,18 @@ async def test_handle_message_routes_to_agent():
     call = update.message.reply_text.await_args
     body = call.args[0] if call.args else call.kwargs.get("text", "")
     assert "2 things" in body
+
+
+@pytest.mark.asyncio
+async def test_handle_message_survives_failed_typing_indicator():
+    update = _make_update(message_text="what's tomorrow?")
+    agent = MagicMock()
+    agent.process_message = AsyncMock(return_value="You have 2 things.")
+    context = _make_context(agent)
+    context.bot.send_chat_action = AsyncMock(side_effect=TimedOut())
+    await bot_module.handle_message(update, context)
+    agent.process_message.assert_awaited_once_with(42, "what's tomorrow?")
+    assert "2 things" in update.message.reply_text.await_args.kwargs["text"]
 
 
 @pytest.mark.asyncio
