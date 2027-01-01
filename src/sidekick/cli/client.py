@@ -136,7 +136,8 @@ class ApiClient:
             if sent and isinstance(exc, httpx.ReadTimeout) and method.upper() not in _SAFE_METHODS:
                 raise CliError(
                     "timeout",
-                    f"no reply yet from {self.base_url}{path}. The request may still be "
+                    f"no reply yet from {mask_url_credentials(self.base_url)}{path}. "
+                    "The request may still be "
                     "running on the server, so check the result before you retry.",
                 ) from exc
             raise CliError(
