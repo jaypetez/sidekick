@@ -28,8 +28,9 @@ async def get_list(store: Any, list_name: str) -> list[dict[str, Any]]:
     return list(items)
 
 
-async def add_items(store: Any, list_name: str, titles: list[str]) -> None:
-    await run_sync(store.add_tasks, {"list_name": list_name, "items": titles})
+async def add_items(store: Any, list_name: str, titles: list[str]) -> dict[str, Any]:
+    result = await run_sync(store.add_tasks, {"list_name": list_name, "items": titles})
+    return dict(result)
 
 
 async def complete(store: Any, list_name: str, title: str) -> dict[str, Any]:

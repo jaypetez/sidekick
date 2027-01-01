@@ -56,10 +56,12 @@ async def add_item(request: web.Request) -> web.Response:
     if not title:
         raise web.HTTPBadRequest(reason="title is required")
     try:
-        await run_sync(store.add_tasks, {"list_name": list_name, "items": [title]})
+        result = await run_sync(store.add_tasks, {"list_name": list_name, "items": [title]})
     except Exception as exc:
         logger.exception("add_tasks failed for list %s", list_name)
         raise web.HTTPBadGateway(reason=f"task store error: {redact_error(exc)}") from exc
+    if "error" in result:
+        raise web.HTTPBadRequest(reason=result["error"])
     raise web.HTTPSeeOther(location=f"/tasks/{quote(list_name, safe='')}")
 
 

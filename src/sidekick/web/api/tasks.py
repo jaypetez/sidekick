@@ -44,10 +44,12 @@ async def add_item(request: web.Request) -> web.Response:
     if not titles:
         return error("empty_titles", "titles cannot be blank", status=400)
     try:
-        await tasks_service.add_items(_store(request), list_name, titles)
+        result = await tasks_service.add_items(_store(request), list_name, titles)
     except Exception as exc:
         logger.exception("add_items failed for list %s", list_name)
         return error("store_error", redact_error(exc), status=502)
+    if "error" in result:
+        return error("invalid_field", result["error"], status=400)
     return ok({"added": titles}, status=201)
 
 
