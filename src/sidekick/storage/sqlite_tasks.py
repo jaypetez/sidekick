@@ -9,7 +9,8 @@ provider calls onto a thread executor (see mcp_server._dispatch), so
 adding aiosqlite would be unnecessary complexity.
 
 Schema:
-  task_lists(id, name)              UNIQUE name (case-insensitive via COLLATE NOCASE)
+  task_lists(id, name)              UNIQUE name (case-insensitive via COLLATE NOCASE
+                                    for A-Z; lookups also fold other letters)
   tasks(id, list_id, title, status) status ∈ {incomplete, completed}, FK cascade
 """
 
@@ -90,6 +91,9 @@ class SQLiteTaskStore(TaskStore):
                 self._conn.row_factory = sqlite3.Row
         else:
             self._conn = _connect(db_path or _default_db_path())
+        # NOCASE only folds A-Z. Used in queries only, never in the schema, so
+        # other connections can still open the file without this function.
+        self._conn.create_function("casefold", 1, str.casefold, deterministic=True)
         # One connection is shared by every executor thread; see _connect().
         self._lock = threading.RLock()
 
@@ -109,36 +113,48 @@ class SQLiteTaskStore(TaskStore):
     # ------------------------------------------------------------------
 
     def find_task_list(self, list_name: str) -> int | None:
-        """Find a task list id by name (case-insensitive). Returns None if absent."""
+        """Find a task list id by name (case-insensitive). Returns None if absent.
+
+        Older databases can hold lists that differ only in non-ASCII case
+        ("Épicerie" and "épicerie"). The NOCASE match, of which there is at
+        most one, wins, so each stays reachable. A name that fits several
+        lists equally well matches none of them, rather than a guess.
+        """
         with self._lock:
-            row = self._conn.execute(
-                "SELECT id FROM task_lists WHERE name = ? COLLATE NOCASE",
-                (list_name,),
-            ).fetchone()
-        return row["id"] if row else None
+            rows = self._conn.execute(
+                "SELECT id, name = ? COLLATE NOCASE AS close FROM task_lists "
+                "WHERE casefold(name) = casefold(?) ORDER BY close DESC LIMIT 2",
+                (list_name, list_name),
+            ).fetchall()
+        if rows and (rows[0]["close"] or len(rows) == 1):
+            return int(rows[0]["id"])
+        return None
 
     def get_or_create_task_list(self, list_name: str) -> int:
         with self._tx():
             return self._get_or_create_locked(list_name)
 
     def _get_or_create_locked(self, list_name: str) -> int:
-        """Caller holds the lock / transaction. Race-free via INSERT OR IGNORE."""
+        """Caller holds the lock / transaction. Race-free: one INSERT statement.
+
+        Inserts unless ``find_task_list`` would already find a match.
+        """
         self._conn.execute(
-            "INSERT OR IGNORE INTO task_lists (name) VALUES (?)",
-            (list_name,),
+            "INSERT OR IGNORE INTO task_lists (name) SELECT ? WHERE "
+            "(SELECT COUNT(*) FROM task_lists WHERE casefold(name) = casefold(?)) != 1",
+            (list_name, list_name),
         )
-        row = self._conn.execute(
-            "SELECT id FROM task_lists WHERE name = ? COLLATE NOCASE",
-            (list_name,),
-        ).fetchone()
-        assert row is not None
-        return int(row["id"])
+        list_id = self.find_task_list(list_name)
+        assert list_id is not None
+        return list_id
 
     def _missing_list(self, list_name: str) -> dict[str, Any]:
         return {"error": f"Task list '{list_name}' not found"}
 
     def find_task_by_title(self, list_id: int, title: str) -> dict[str, Any] | None:
         """First incomplete task matching ``title`` exactly (case-insensitive).
+
+        The closest spelling wins when several titles differ only in case.
 
         **Behavior change (PR #1 of security tier):** previously this used a
         ``LIKE %title%`` partial match, which the web UI relied on to map
@@ -151,8 +167,9 @@ class SQLiteTaskStore(TaskStore):
             row = self._conn.execute(
                 "SELECT id, title, status FROM tasks "
                 "WHERE list_id = ? AND status = 'incomplete' "
-                "AND title = ? COLLATE NOCASE LIMIT 1",
-                (list_id, title),
+                "AND casefold(title) = casefold(?) "
+                "ORDER BY title = ? DESC, title = ? COLLATE NOCASE DESC, id LIMIT 1",
+                (list_id, title, title, title),
             ).fetchone()
         return dict(row) if row else None
 
@@ -290,12 +307,15 @@ class SQLiteTaskStore(TaskStore):
                 list_id = self.find_task_list(args["list_name"])
                 if list_id is None:
                     return self._missing_list(args["list_name"])
-                conn.execute(
-                    "UPDATE task_lists SET name = ? WHERE id = ?",
-                    (args["new_name"], list_id),
+                cur = conn.execute(
+                    "UPDATE task_lists SET name = ? WHERE id = ? AND NOT EXISTS "
+                    "(SELECT 1 FROM task_lists WHERE casefold(name) = casefold(?) AND id != ?)",
+                    (args["new_name"], list_id, args["new_name"], list_id),
                 )
         except sqlite3.IntegrityError:
             # _tx() already rolled back — no transaction left open.
+            return {"error": f"A task list named '{args['new_name']}' already exists"}
+        if cur.rowcount == 0:
             return {"error": f"A task list named '{args['new_name']}' already exists"}
         return {
             "status": "renamed",

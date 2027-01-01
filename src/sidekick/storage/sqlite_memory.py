@@ -70,6 +70,8 @@ class SQLiteMemoryStore:
             conn = sqlite3.connect(path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.executescript(SCHEMA)
+        # SQLite's NOCASE and LIKE only fold A-Z.
+        conn.create_function("casefold", 1, str.casefold, deterministic=True)
         self._conn = conn
         self._lock = threading.RLock()
 
@@ -88,7 +90,8 @@ class SQLiteMemoryStore:
         cap = max_memories()
         with self._tx() as conn:
             dup = conn.execute(
-                "SELECT id, content, created_at FROM memories WHERE content = ? COLLATE NOCASE",
+                "SELECT id, content, created_at FROM memories "
+                "WHERE casefold(content) = casefold(?)",
                 (text,),
             ).fetchone()
             if dup is not None:
@@ -110,8 +113,8 @@ class SQLiteMemoryStore:
         sql = "SELECT id, content, created_at FROM memories"
         params: tuple[str, ...] = ()
         if query:
-            sql += " WHERE content LIKE ? ESCAPE '\\' COLLATE NOCASE"
-            params = (f"%{_escape_like(query)}%",)
+            sql += " WHERE instr(casefold(content), casefold(?)) > 0"
+            params = (query,)
         sql += " ORDER BY id DESC"
         with self._lock:
             return [dict(r) for r in self._conn.execute(sql, params).fetchall()]
@@ -141,7 +144,3 @@ class SQLiteMemoryStore:
                 "matches": hits,
             }
         return self.delete(int(hits[0]["id"]))
-
-
-def _escape_like(text: str) -> str:
-    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")

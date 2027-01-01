@@ -273,3 +273,96 @@ def test_unique_list_name_constraint(store):
     with pytest.raises(sqlite3.IntegrityError):
         store._conn.execute("INSERT INTO task_lists (name) VALUES ('X')")
         store._conn.commit()
+
+
+# -------------------------------------------------------------------
+# Case-insensitive beyond ASCII
+# -------------------------------------------------------------------
+
+
+@pytest.fixture
+def legacy_store(store):
+    """Lists differing only in non-ASCII case, as older versions created them."""
+    for name, item in (("Épicerie", "pain"), ("épicerie", "lait")):
+        cur = store._conn.execute("INSERT INTO task_lists (name) VALUES (?)", (name,))
+        store._conn.execute(
+            "INSERT INTO tasks (list_id, title) VALUES (?, ?)", (cur.lastrowid, item)
+        )
+    store._conn.commit()
+    return store
+
+
+def _titles(store, list_name):
+    return [t["title"] for t in store.list_tasks({"list_name": list_name})]
+
+
+def test_non_ascii_list_name_reuses_the_existing_list(store):
+    store.add_tasks({"list_name": "Épicerie", "items": ["pain"]})
+    store.add_tasks({"list_name": "épicerie", "items": ["lait"]})
+
+    assert [r["title"] for r in store.list_task_lists({})] == ["Épicerie"]
+    assert _titles(store, "ÉPICERIE") == ["pain", "lait"]
+
+
+@pytest.mark.parametrize("method", ["complete_task", "delete_task"])
+def test_non_ascii_task_title_matches(store, method):
+    store.add_tasks({"list_name": "X", "items": ["Éclairs"]})
+    result = getattr(store, method)({"list_name": "X", "task_title": "éclairs"})
+    assert result.get("title") == "Éclairs"
+    assert _titles(store, "X") == []
+
+
+def test_closest_task_title_wins(store):
+    store.add_tasks({"list_name": "X", "items": ["Éclairs", "éclairs"]})
+    assert store.complete_task({"list_name": "X", "task_title": "éclairs"})["title"] == "éclairs"
+    assert _titles(store, "X") == ["Éclairs"]
+
+
+def test_existing_lists_differing_in_non_ascii_case_stay_separate(legacy_store):
+    legacy_store.add_tasks({"list_name": "Épicerie", "items": ["sel"]})
+    legacy_store.add_tasks({"list_name": "épicerie", "items": ["riz"]})
+    assert _titles(legacy_store, "Épicerie") == ["pain", "sel"]
+    assert _titles(legacy_store, "épicerie") == ["lait", "riz"]
+
+    legacy_store.delete_task_list({"list_name": "épicerie"})
+    assert _titles(legacy_store, "Épicerie") == ["pain", "sel"]
+
+
+def test_ambiguous_list_name_is_not_guessed(store):
+    store._conn.executemany(
+        "INSERT INTO task_lists (name) VALUES (?)", [("Éléphant",), ("éléphant",)]
+    )
+    store._conn.commit()
+
+    assert "error" in store.delete_task_list({"list_name": "ÉLÉPHANT"})
+    store.add_tasks({"list_name": "ÉLÉPHANT", "items": ["x"]})
+    assert _titles(store, "Éléphant") == _titles(store, "éléphant") == []
+    assert _titles(store, "ÉLÉPHANT") == ["x"]
+
+
+def test_rename_to_existing_non_ascii_name_returns_error(store):
+    store.add_tasks({"list_name": "Épicerie", "items": ["pain"]})
+    store.add_tasks({"list_name": "B", "items": ["y"]})
+    assert "error" in store.rename_task_list({"list_name": "B", "new_name": "épicerie"})
+    assert _titles(store, "B") == ["y"]
+
+
+def test_rename_can_change_only_the_case(store):
+    store.add_tasks({"list_name": "Épicerie", "items": ["pain"]})
+    store.rename_task_list({"list_name": "Épicerie", "new_name": "épicerie"})
+    assert [r["title"] for r in store.list_task_lists({})] == ["épicerie"]
+
+
+def test_two_connections_share_one_non_ascii_list(tmp_path):
+    """The MCP subprocess and the web app open the same file separately."""
+    path = str(tmp_path / "test.db")
+    first, second = SQLiteTaskStore(path), SQLiteTaskStore(path)
+    first.add_tasks({"list_name": "Épicerie", "items": ["pain"]})
+    second.add_tasks({"list_name": "épicerie", "items": ["lait"]})
+    assert _titles(first, "Épicerie") == ["pain", "lait"]
+
+    # A connection without the custom function can still use the file.
+    plain = sqlite3.connect(path)
+    plain.execute("INSERT INTO task_lists (name) VALUES ('Plain')")
+    assert plain.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+    plain.close()
