@@ -32,6 +32,26 @@ async def test_settings_index_includes_editable_keys(client):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("key", "raw", "shown"),
+    [
+        ("SIDEKICK_MEMORY_ENABLED", "0", "false"),
+        ("SIDEKICK_MEMORY_ENABLED", "Off", "false"),
+        ("SIDEKICK_MEMORY_ENABLED", "1", "true"),
+        ("SIDEKICK_MEMORY_ENABLED", "", ""),
+        ("PRE_EVENT_SOURCE", "Webhook", "webhook"),
+        ("PRE_EVENT_SOURCE", "", ""),
+    ],
+)
+async def test_choices_from_env_are_shown_as_one_of_the_options(
+    client, monkeypatch, key, raw, shown
+):
+    monkeypatch.setenv(key, raw)
+    data = (await (await client.get("/api/settings")).json())["data"]
+    assert data["settings"][key] == shown
+
+
+@pytest.mark.asyncio
 async def test_settings_update_persists_value(client):
     resp = await client.patch("/api/settings", json={"OLLAMA_NUM_GPU": "999"})
     assert resp.status == 200
