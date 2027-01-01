@@ -213,6 +213,33 @@ async def test_chat_wraps_connection_error_in_runtime_error():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("login", "scheme", "expected"),
+    [
+        ("me:p%40ss@", "http://", ("me", "p@ss")),
+        ("me:pw@", "", ("me", "pw")),
+        ("me@", "http://", ("me", "")),
+        ("", "http://", None),
+    ],
+)
+async def test_login_in_the_url_is_sent(aiohttp_server, login, scheme, expected):
+    from aiohttp import BasicAuth, web
+
+    seen = []
+
+    async def chat(request):
+        seen.append(request.headers.get("Authorization"))
+        return web.json_response({"message": {"role": "assistant", "content": "ok"}, "done": True})
+
+    app = web.Application()
+    app.router.add_post("/api/chat", chat)
+    server = await aiohttp_server(app)
+    client = OllamaClient(model="m", base_url=f"{scheme}{login}127.0.0.1:{server.port}")
+    await client.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[])
+    assert seen == [BasicAuth(*expected).encode() if expected else None]
+
+
+@pytest.mark.asyncio
 async def test_server_that_never_answers_times_out(aiohttp_server, monkeypatch):
     """Through the real ollama library, which sets no timeout of its own."""
     from aiohttp import web

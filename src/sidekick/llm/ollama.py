@@ -25,6 +25,7 @@ import logging
 import uuid
 from types import SimpleNamespace
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from .. import runtime_config
 from ..logging_setup import mask_url_credentials
@@ -114,6 +115,7 @@ class OllamaClient(LLMClient):
             try:
                 self._client = ollama.AsyncClient(
                     host=self._base_url,
+                    auth=_url_login(self._base_url),
                     timeout=httpx.Timeout(REPLY_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
                 )
             except (ValueError, httpx.InvalidURL):
@@ -122,6 +124,14 @@ class OllamaClient(LLMClient):
                     f"OLLAMA_BASE_URL is not a valid URL: {mask_url_credentials(self._base_url)}"
                 ) from None
         return self._client
+
+
+def _url_login(url: str) -> tuple[str, str] | None:
+    """User name and password in ``url``; the ollama library drops them."""
+    parts = urlsplit(url if "://" in url else f"http://{url}")
+    if parts.username is None:
+        return None
+    return unquote(parts.username), unquote(parts.password or "")
 
 
 def _keep_alive(value: str) -> str | int:
