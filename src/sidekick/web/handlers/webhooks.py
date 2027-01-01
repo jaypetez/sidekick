@@ -98,6 +98,14 @@ async def chronary(request: web.Request) -> web.StreamResponse:
     if notice is None:
         return web.Response(status=204)  # authentic, but not a reminder for us
 
+    lead_time = runtime_config.get_int("PRE_EVENT_REMINDER_MINUTES", 30) or 0
+    if lead_time <= 0 and not notice.is_test:
+        # Chronary keeps pushing (its calendar default is separate), so the
+        # "0 turns reminders off" setting has to be enforced here. Test
+        # deliveries still go through: `sidekick-webhook test` reports success.
+        logger.info("Chronary delivery %s ignored: pre-event reminders off", notice.delivery_id)
+        return web.json_response({"status": "disabled"})
+
     if not await run_sync(log.record, notice.delivery_id):
         logger.info("Duplicate Chronary delivery %s ignored", notice.delivery_id)
         return web.json_response({"status": "duplicate"})
@@ -126,10 +134,11 @@ async def _deliver(bot_data: dict[str, Any], notice: ReminderNotice) -> None:
     deadline = min(notice.start_time, datetime.now(UTC) + timedelta(seconds=RETRY_WINDOW_SECONDS))
     delay = RETRY_FIRST_DELAY_SECONDS
     while True:
-        # Checked before every attempt: alerts can be paused while a retry waits.
-        # `sidekick-webhook test` must arrive either way.
-        if pre_event_paused() and not notice.is_test:
-            logger.info("Pre-event reminders are paused; event %s not announced", notice.event_id)
+        # Checked before every attempt: alerts can be turned off while a retry
+        # waits. `sidekick-webhook test` must arrive either way.
+        lead_time = runtime_config.get_int("PRE_EVENT_REMINDER_MINUTES", 30) or 0
+        if (pre_event_paused() or lead_time <= 0) and not notice.is_test:
+            logger.info("Pre-event reminders are off; event %s not announced", notice.event_id)
             return
         # Formatted on every attempt: the wording can depend on the time.
         v2, plain = format_reminder(notice, runtime_config.timezone_name())

@@ -104,6 +104,42 @@ def test_register_without_lead_time_skips_calendar_update(env, monkeypatch):
     client.calendars.update.assert_not_called()
 
 
+def test_update_applies_saved_lead_time_to_existing_webhook(env, monkeypatch, capsys):
+    from sidekick import runtime_config
+
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_1")
+    runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "45")  # Settings page
+    client = MagicMock()
+    assert _run(["update"], client) == 0
+    client.calendars.update.assert_called_once_with("cal_1", default_reminders=[45])
+    client.webhooks.create.assert_not_called()
+    assert "45 minutes" in capsys.readouterr().out
+
+
+def test_update_with_zero_lead_time_changes_nothing(env, monkeypatch):
+    monkeypatch.setenv("PRE_EVENT_REMINDER_MINUTES", "0")
+    client = MagicMock()
+    assert _run(["update"], client) == 0
+    client.calendars.update.assert_not_called()
+
+
+def test_register_refusal_points_to_update(env, monkeypatch, capsys):
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_existing")
+    assert _run(["register", "--url", URL], MagicMock()) == 2
+    assert "sidekick-webhook update" in capsys.readouterr().out
+
+
+def test_settings_hint_names_a_real_command():
+    import re
+    from pathlib import Path
+
+    template = Path(webhook_cli.__file__).parent / "web" / "templates" / "settings.html"
+    hint = template.read_text(encoding="utf-8").split('name="PRE_EVENT_REMINDER_MINUTES"')[1]
+    match = re.search(r"sidekick-webhook (\w+)", hint)
+    assert match is not None and match[1] == "update"
+    assert match[1] in webhook_cli.COMMANDS
+
+
 def test_status_reports_deactivation(env, monkeypatch, capsys):
     monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_1")
     client = MagicMock()

@@ -87,7 +87,7 @@
   <div class="field">
     <label for="pre-event-minutes">Pre-event reminder (minutes)</label>
     <input id="pre-event-minutes" type="number" name="PRE_EVENT_REMINDER_MINUTES" min="0" placeholder="30">
-    <p class="hint">0 turns pre-event reminders off. Applies immediately in polling mode; in webhook mode re-run <code>sidekick-webhook register</code> to update Chronary's lead time.</p>
+    <p class="hint">0 turns pre-event reminders off. Applies immediately in polling mode. In webhook mode 0 also applies immediately; for any other value, run <code>sidekick-webhook update</code> after saving to update Chronary's lead time.</p>
   </div>
   <div class="field">
     <label for="pre-event-source">Pre-event reminder source</label>

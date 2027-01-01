@@ -345,11 +345,12 @@ sidekick-webhook register --url https://hooks.example.com/webhooks/chronary
 # (or PRE_EVENT_SOURCE=webhook in .env).
 sidekick-webhook test     # sends a signed test reminder through the whole path
 sidekick-webhook status   # active? deactivated reason? recent deliveries
+sidekick-webhook update   # after changing the lead time: applies it to the Chronary calendar
 ```
 
 In Docker, run these inside the running container so they use its config dir: `docker compose exec sidekick sidekick-webhook register --url …`.
 
-`register` also sets the calendar's default reminder to `PRE_EVENT_REMINDER_MINUTES`. The route returns 404 until a signing secret is configured (that file, or `CHRONARY_WEBHOOK_SECRET` to override it). `GET /api/health` reports when the last delivery arrived, so you can tell if the tunnel goes down. To go back to polling, run `sidekick-webhook delete` and set the source back to polling.
+`register` also sets the calendar's default reminder to `PRE_EVENT_REMINDER_MINUTES`. If you change the lead time later, on the Settings page or in `.env`, run `sidekick-webhook update`; it leaves the webhook and its secret alone. A lead time of 0 turns pre-event reminders off in both modes: Sidekick acknowledges Chronary's pushes but sends nothing, except for `sidekick-webhook test`. The route returns 404 until a signing secret is configured (that file, or `CHRONARY_WEBHOOK_SECRET` to override it). `GET /api/health` reports when the last delivery arrived, so you can tell if the tunnel goes down. To go back to polling, run `sidekick-webhook delete` and set the source back to polling.
 
 ### Exposing the webhook with Cloudflare Tunnel
 
