@@ -3,8 +3,10 @@
 Uses a MagicMock chronary client — no real SDK calls.
 """
 
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -38,7 +40,8 @@ def test_list_events_uses_timezone_for_boundaries():
     Chronary's ``GET /v1/calendars/{id}/events`` rejects ISO 8601 forms with
     a numeric offset (``-07:00`` / ``+00:00``) and naive forms — only
     ``Z``-suffix UTC is accepted. So April 1 in LA (PDT, UTC-7) must map
-    to ``2026-04-01T07:00:00Z`` .. ``2026-04-02T06:59:59Z``.
+    to ``2026-04-01T07:00:00Z`` .. ``2026-04-02T06:59:59Z``. The query starts
+    earlier, just before midnight UTC, to reach all-day events.
     """
     client = MagicMock()
     client.events.list.return_value = []
@@ -47,11 +50,11 @@ def test_list_events_uses_timezone_for_boundaries():
     provider.list_events({"start_date": "2026-04-01", "end_date": "2026-04-01"})
 
     kwargs = client.events.list.call_args.kwargs
-    assert kwargs["start_after"] == "2026-04-01T07:00:00Z"
+    assert kwargs["start_after"] == "2026-03-31T23:59:59Z"
     assert kwargs["start_before"] == "2026-04-02T06:59:59Z"
 
 
-def test_list_events_passes_calendar_id_and_limit():
+def test_list_events_passes_calendar_id():
     """``list_events`` must hit the calendar-scoped endpoint so dashboard-
     created events are visible. Prior to this fix the provider used
     ``client.agents.events.list(agent_id, ...)`` and events created via
@@ -63,9 +66,7 @@ def test_list_events_passes_calendar_id_and_limit():
     provider = _make_provider(client=client)
     provider.list_events({"start_date": "2026-04-01", "end_date": "2026-04-02", "max_results": 50})
 
-    args, kwargs = client.events.list.call_args
-    assert args[0] == "cal_test"
-    assert kwargs["limit"] == 50
+    assert client.events.list.call_args.args[0] == "cal_test"
 
 
 def test_list_events_maps_response_to_dicts():
@@ -131,8 +132,6 @@ def test_list_events_serializes_datetime_fields_in_local_time():
     survives JSON serialization and reads as the right wall-clock time.
     """
     import json
-    from datetime import UTC, datetime
-    from zoneinfo import ZoneInfo
 
     client = MagicMock()
     client.events.list.return_value = [
@@ -396,8 +395,6 @@ def test_evening_event_reported_in_local_time_not_utc():
 
 
 def test_naive_chronary_datetime_is_treated_as_utc():
-    from datetime import datetime
-
     client = MagicMock()
     client.events.list.return_value = [
         SimpleNamespace(
@@ -442,3 +439,93 @@ def test_api_key_whitespace_is_stripped(monkeypatch):
     monkeypatch.setenv("CHRONARY_API_KEY", " fake-key ")
     _build_client(None)
     fake.Chronary.assert_called_once_with(api_key="fake-key")
+
+
+# -------------------------------------------------------------------
+# list_events returns exactly the requested local dates
+# -------------------------------------------------------------------
+
+
+def _windowed_client(events, *, strict):
+    """A client that filters on start time and pages, as Chronary's docs say.
+
+    The docs don't say whether a start equal to a bound matches, so tests run
+    with both readings (``strict``).
+    """
+    client = MagicMock()
+
+    def parse(value):
+        return datetime.fromisoformat(value)
+
+    def list_page(calendar_id, *, start_after, start_before, limit, offset=None, **_):
+        lo, hi = parse(start_after), parse(start_before)
+        rows = [
+            e
+            for e in sorted(events, key=lambda e: e["start_time"])
+            if (lo < parse(e["start_time"]) < hi if strict else lo <= parse(e["start_time"]) <= hi)
+        ]
+        begin = offset or 0
+        return SimpleNamespace(data=rows[begin : begin + limit], total=len(rows))
+
+    client.events.list.side_effect = list_page
+    return client
+
+
+def _raw_event(event_id, start, *, all_day=False):
+    return {"id": event_id, "title": event_id, "start_time": start, "all_day": all_day}
+
+
+def _ids(provider, start, end, **extra):
+    return [e["id"] for e in provider.list_events({"start_date": start, "end_date": end, **extra})]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize(
+    "timezone",
+    [
+        "Pacific/Pago_Pago",  # UTC-11
+        "America/Los_Angeles",
+        "America/Chicago",
+        "UTC",
+        "Europe/Berlin",
+        "Asia/Tokyo",
+        "Pacific/Kiritimati",  # UTC+14
+    ],
+)
+def test_all_day_events_are_listed_on_their_own_date_only(timezone, strict):
+    events = [_raw_event(f"nov{d}", f"2026-11-{d}T00:00:00Z", all_day=True) for d in range(17, 23)]
+    provider = _make_provider(client=_windowed_client(events, strict=strict), timezone=timezone)
+
+    assert _ids(provider, "2026-11-19", "2026-11-19") == ["nov19"]
+    assert _ids(provider, "2026-11-18", "2026-11-20") == ["nov18", "nov19", "nov20"]
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("timezone", ["America/Los_Angeles", "UTC", "Asia/Tokyo"])
+def test_timed_events_are_listed_on_their_local_date_only(timezone, strict):
+    tz = ZoneInfo(timezone)
+
+    def at(*when):
+        return datetime(2026, 11, *when, tzinfo=tz).astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    events = [
+        _raw_event("evening before", at(18, 23, 59)),
+        _raw_event("midnight", at(19, 0, 0)),
+        _raw_event("late", at(19, 23, 59)),
+        _raw_event("next midnight", at(20, 0, 0)),
+    ]
+    provider = _make_provider(client=_windowed_client(events, strict=strict), timezone=timezone)
+
+    assert _ids(provider, "2026-11-19", "2026-11-19") == ["midnight", "late"]
+
+
+def test_events_dropped_from_the_window_do_not_count_as_results():
+    """The widened query also returns the previous evening. Those events must
+    not use up ``max_results`` or shift the page offset."""
+    evening = [_raw_event(f"prev{i}", f"2026-11-19T01:{i // 2:02d}:{i % 2}0Z") for i in range(120)]
+    day = [_raw_event(f"day{i}", f"2026-11-19T18:{i:02d}:00Z") for i in range(30)]
+    client = _windowed_client(evening + day, strict=False)
+    provider = _make_provider(client=client, timezone="America/Los_Angeles")
+
+    assert _ids(provider, "2026-11-19", "2026-11-19") == [e["id"] for e in day]
+    assert _ids(provider, "2026-11-19", "2026-11-19", max_results=1) == ["day0"]
