@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import pytest_asyncio
 from telegram.error import BadRequest, Forbidden, NetworkError, RetryAfter
 
+from sidekick import runtime_config
+from sidekick.reminders import update_reminder
 from sidekick.web import make_app
 from sidekick.web.handlers import webhooks as handler
 from sidekick.web.handlers.webhooks import WEBHOOK_TASKS_KEY
@@ -75,6 +77,32 @@ async def test_duplicate_delivery_sends_once(hook_client, bot):
     assert first.status == second.status == 200
     assert (await second.json())["status"] == "duplicate"
     assert bot.send_message.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_paused_by_the_user_acks_without_sending(hook_client, bot, bot_data, monkeypatch):
+    monkeypatch.setenv("PRE_EVENT_SOURCE", "webhook")
+    job = MagicMock(id="pre_event_check", next_run_time=None)
+    bot_data["scheduler"].get_job.return_value = job
+    agent = bot_data["agent"]
+
+    update_reminder(bot_data["scheduler"], agent, "pre_event_check", enabled=False)
+    resp = await _post(hook_client, delivery_id="whd_paused")
+    await _drain(hook_client)
+    assert resp.status == 200
+    bot.send_message.assert_not_awaited()
+
+    # `sidekick-webhook test` reports success, so its message has to arrive.
+    await _post(hook_client, delivery_id="whd_test", test=True)
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
+    bot.send_message.reset_mock()
+
+    update_reminder(bot_data["scheduler"], agent, "pre_event_check", enabled=True)
+    bot_data["scheduler"].resume_job.assert_not_called()  # no polling alongside webhooks
+    await _post(hook_client, delivery_id="whd_resumed")
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -305,6 +333,20 @@ async def test_recurring_event_is_retried_until_this_occurrence(hook_client, bot
     await _post(hook_client, reminder_payload(occurrence_start=occurrence))  # old start_time
     await _drain(hook_client)
     assert bot.send_message.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("is_test", [False, True])
+async def test_pausing_alerts_stops_a_waiting_retry(hook_client, bot, fast_retries, is_test):
+    async def fail_then_pause(**_):
+        bot.send_message.side_effect = None
+        runtime_config.set_builtin_paused("pre_event_check", True)
+        raise NetworkError("down")
+
+    bot.send_message.side_effect = fail_then_pause
+    await _post(hook_client, _starting_in(minutes=30), test=is_test)
+    await _drain(hook_client)
+    assert bot.send_message.await_count == (2 if is_test else 1)
 
 
 @pytest.mark.asyncio

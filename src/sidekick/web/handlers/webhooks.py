@@ -27,6 +27,7 @@ from chronary import SignatureVerificationError
 from telegram.error import BadRequest, NetworkError, RetryAfter
 
 from ... import runtime_config
+from ...reminders import pre_event_paused
 from ...telegram_format import send_markdown_v2
 from ...util import run_sync, watch_task
 from ...webhooks import (
@@ -125,6 +126,11 @@ async def _deliver(bot_data: dict[str, Any], notice: ReminderNotice) -> None:
     deadline = min(notice.start_time, datetime.now(UTC) + timedelta(seconds=RETRY_WINDOW_SECONDS))
     delay = RETRY_FIRST_DELAY_SECONDS
     while True:
+        # Checked before every attempt: alerts can be paused while a retry waits.
+        # `sidekick-webhook test` must arrive either way.
+        if pre_event_paused() and not notice.is_test:
+            logger.info("Pre-event reminders are paused; event %s not announced", notice.event_id)
+            return
         # Formatted on every attempt: the wording can depend on the time.
         v2, plain = format_reminder(notice, runtime_config.timezone_name())
         try:

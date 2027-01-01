@@ -12,7 +12,7 @@ Ideas for future bot capabilities, roughly ordered by usefulness and ease of imp
 
 ## ~~⏰ Scheduled Reminders~~ ✅ Done
 
-**Status:** Shipped — users can add, update, list, and remove recurring reminders through chat. Four local tools: `list_reminders`, `add_reminder`, `update_reminder`, `remove_reminder`. Custom reminders persist to `$SIDEKICK_CONFIG_DIR/reminders.json` (default `~/.config/sidekick`) and restore on restart. Built-in morning summary and pre-event alerts can be paused via chat or the dashboard, and the summary's time changed via chat or Settings; both survive a restart. Pre-event alerts can come from polling (every 5 minutes) or from Chronary `event.reminder` webhook pushes (`PRE_EVENT_SOURCE=webhook`, managed with `sidekick-webhook`).
+**Status:** Shipped — users can add, update, list, and remove recurring reminders through chat. Four local tools: `list_reminders`, `add_reminder`, `update_reminder`, `remove_reminder`. Custom reminders persist to `$SIDEKICK_CONFIG_DIR/reminders.json` (default `~/.config/sidekick`) and restore on restart. Built-in morning summary and pre-event alerts can be paused via chat or the dashboard, and the summary's time changed via chat or Settings; both survive a restart. Pre-event alerts can come from polling (every 5 minutes) or from Chronary `event.reminder` webhook pushes (`PRE_EVENT_SOURCE=webhook`, managed with `sidekick-webhook`); pausing them works with either source.
 
 ---
 
