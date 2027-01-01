@@ -33,6 +33,9 @@ cp examples/01-local-ollama-docker/.env.example .env
 # Edit .env: paste your Chronary key, and set SIDEKICK_WEB_AUTH_TOKEN to a random
 # string of 16+ characters (python -c "import secrets; print(secrets.token_urlsafe(32))")
 
+# Give the container's user the data folder (on Linux, Docker creates it as root)
+docker compose run --rm --user root --entrypoint chown sidekick -R app:app /home/app/.config/sidekick
+
 docker compose run --rm --entrypoint sidekick-init sidekick   # one-time Chronary bootstrap
 # Paste the printed CHRONARY_AGENT_ID and CHRONARY_CALENDAR_ID into .env
 
@@ -184,6 +187,9 @@ Edit `.env`:
 Then bootstrap Chronary and start the bot:
 
 ```bash
+# Give the container's user the data folder (on Linux, Docker creates it as root).
+docker compose run --rm --user root --entrypoint chown sidekick -R app:app /home/app/.config/sidekick
+
 # One-time Chronary bootstrap: creates an agent + default calendar.
 # --entrypoint is required: the image's entrypoint is the bot itself.
 docker compose run --rm --entrypoint sidekick-init sidekick
@@ -193,7 +199,7 @@ docker compose up -d
 docker compose logs -f sidekick
 ```
 
-State (database, reminders, personality, settings overrides, secrets) lives in `./data/sidekick` on the host. The container runs as a non-root `app` user, so if Docker created that directory as root, make it writable for the container (for example `sudo chown -R 999:999 data/sidekick`; check the uid with `docker compose run --rm --entrypoint id sidekick`).
+State (database, reminders, personality, settings overrides, secrets) lives in `./data/sidekick` on the host. The container runs as a non-root `app` user, and on Linux Docker creates that directory as root, which is why the steps above start with `chown`. Run that command again if you see "Permission denied" after moving or restoring the folder.
 
 To run with a **local LLM** instead of Anthropic:
 
