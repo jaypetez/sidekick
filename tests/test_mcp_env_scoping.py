@@ -45,3 +45,22 @@ def test_build_mcp_env_ignores_unknown_vars(monkeypatch):
     monkeypatch.setenv("SOMETHING_RANDOM", "value")
     env = _build_mcp_env()
     assert "SOMETHING_RANDOM" not in env
+
+
+def test_build_mcp_env_passes_network_settings(monkeypatch):
+    """Behind a mandatory proxy or custom CA, Chronary is unreachable without them."""
+    settings = {
+        "HTTPS_PROXY": "http://proxy.test:3128",
+        "HTTP_PROXY": "http://proxy.test:3128",
+        "ALL_PROXY": "socks5://proxy.test:1080",
+        "NO_PROXY": "localhost",
+        "https_proxy": "http://proxy.test:3128",
+        "no_proxy": "localhost",
+        "SSL_CERT_FILE": "/etc/ca.pem",
+        "SSL_CERT_DIR": "/etc/ca",
+        "SIDEKICK_RUNTIME_CONFIG": "/data/runtime.json",
+    }
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    env = _build_mcp_env()
+    assert {name: env.get(name) for name in settings} == settings

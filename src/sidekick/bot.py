@@ -135,6 +135,18 @@ _MCP_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "LOCALAPPDATA",
         "TEMP",
         "TMP",
+        # network: reach Chronary the same way the main process does (httpx
+        # reads both spellings of the proxy variables)
+        "HTTP_PROXY",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "http_proxy",
+        "https_proxy",
+        "all_proxy",
+        "no_proxy",
+        "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
         # app-specific (Chronary + SQLite + timezone + paths)
         "CHRONARY_API_KEY",
         "CHRONARY_AGENT_ID",
@@ -142,6 +154,7 @@ _MCP_ENV_ALLOWLIST: frozenset[str] = frozenset(
         "TIMEZONE",
         "SIDEKICK_DB_PATH",
         "SIDEKICK_CONFIG_DIR",
+        "SIDEKICK_RUNTIME_CONFIG",
         "SIDEKICK_MEMORY_MAX",
     }
 )
