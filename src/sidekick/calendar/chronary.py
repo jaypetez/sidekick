@@ -19,6 +19,7 @@ Known feature gaps vs Google Calendar:
 """
 
 import os
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -34,6 +35,10 @@ PAGE_SIZE = 100
 # Chronary expands recurring series over at most 366 days per query. One day
 # less leaves room for the offset between local and UTC day boundaries.
 MAX_LIST_DAYS = 365
+# Chronary can only filter on an event's start, so events already in progress
+# when a window opens take a second query, this far back. Longer events are
+# missed if they began before that.
+ONGOING_LOOKBACK_DAYS = 31
 
 # find_free_time: defaults, and bounds that keep one call (and its answer)
 # small. The search window defaults to waking hours: "when am I free?"
@@ -108,10 +113,34 @@ class ChronaryProvider(CalendarProvider):
         # midnight UTC of its date. West of UTC that is before local midnight,
         # so ask from whichever midnight comes first (one second early, since
         # the docs say "starting after") and drop other days' events below.
-        start_after = _to_utc_z(
-            min(first.replace(tzinfo=tz), first.replace(tzinfo=UTC)) - timedelta(seconds=1)
+        midnights = (first.replace(tzinfo=tz), first.replace(tzinfo=UTC))
+        events = self._events_where(
+            lambda e: _starts_on(e, tz, first.date(), last.date()),
+            start_after=min(midnights) - timedelta(seconds=1),
+            start_before=last.replace(hour=23, minute=59, second=59, tzinfo=tz),
+            limit=max_results,
         )
-        start_before = _to_utc_z(last.replace(hour=23, minute=59, second=59, tzinfo=tz))
+        # Events already in progress come first, but only fill the room that is
+        # left: they must not push out the ones that start in the window.
+        room = max_results - len(events)
+        if room > 0:
+            ongoing = self._events_where(
+                lambda e: _in_progress_on(e, tz, first.date()),
+                start_after=min(midnights) - timedelta(days=ONGOING_LOOKBACK_DAYS),
+                start_before=max(midnights),
+            )
+            events = ongoing[-room:] + events
+        return [_event_to_dict(e, self.timezone) for e in events]
+
+    def _events_where(
+        self,
+        keep: Callable[[Any], bool],
+        *,
+        start_after: datetime,
+        start_before: datetime,
+        limit: int | None = None,
+    ) -> list[Any]:
+        """Events starting between two instants that pass ``keep``, at most ``limit``."""
 
         # Use the calendar-scoped endpoint (``GET /v1/calendars/{cal}/events``)
         # so we see every event in the calendar, not just the subset the
@@ -121,7 +150,7 @@ class ChronaryProvider(CalendarProvider):
         # the calendar endpoint and never appear under the agent.
         #
         # The SDK returns one page (a ``SyncPager`` with ``data``/``total``);
-        # follow ``offset`` until we have ``max_results`` or everything. Taking
+        # follow ``offset`` until we have ``limit`` or everything. Taking
         # only the first page silently truncated "what's on this month?".
         # ``offset`` counts what the API sent, not what survived the day filter.
         #
@@ -129,11 +158,11 @@ class ChronaryProvider(CalendarProvider):
         # the API returns one event per series, at the first occurrence only.
         events: list[Any] = []
         offset = 0
-        while len(events) < max_results:
+        while limit is None or len(events) < limit:
             result = self.client.events.list(
                 self.calendar_id,
-                start_after=start_after,
-                start_before=start_before,
+                start_after=_to_utc_z(start_after),
+                start_before=_to_utc_z(start_before),
                 limit=PAGE_SIZE,
                 offset=offset or None,
                 expand=True,
@@ -141,11 +170,11 @@ class ChronaryProvider(CalendarProvider):
             # Plain lists are accepted for the older test doubles.
             page = list(result.data) if hasattr(result, "data") else list(result)
             offset += len(page)
-            events.extend(e for e in page if _starts_on(e, tz, first.date(), last.date()))
+            events.extend(e for e in page if keep(e))
             total = _attr(result, "total")
             if not page or not isinstance(total, int) or offset >= total:
                 break
-        return [_event_to_dict(e, self.timezone) for e in events[:max_results]]
+        return events[:limit]
 
     def create_event(self, args: dict[str, Any]) -> dict[str, Any]:
         # Chronary's API rejects offset and naive datetime forms — normalize
@@ -510,6 +539,18 @@ def _starts_on(event: Any, tz: ZoneInfo, first: date, last: date) -> bool:
         return True  # unreadable start: show it rather than hide it
     zone = UTC if _attr(event, "all_day", False) else tz
     return first <= start.astimezone(zone).date() <= last
+
+
+def _in_progress_on(event: Any, tz: ZoneInfo, day: date) -> bool:
+    """Whether an event that started before ``day`` is still running when it begins."""
+    zone = UTC if _attr(event, "all_day", False) else tz
+    try:
+        start = _parse_instant(_attr(event, "start_time")).astimezone(zone)
+        end = _parse_instant(_attr(event, "end_time")).astimezone(zone)
+    except ValueError:
+        return False
+    # An end at midnight is exclusive, for timed and all-day events alike.
+    return start.date() < day and end > datetime(day.year, day.month, day.day, tzinfo=zone)
 
 
 def _now(tz: ZoneInfo) -> datetime:

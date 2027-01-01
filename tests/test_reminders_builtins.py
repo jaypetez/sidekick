@@ -4,6 +4,7 @@ send_pre_event_reminders, and the JSON event parsing helper.
 These complement test_reminders.py (which focuses on custom-reminder CRUD)."""
 
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -142,6 +143,13 @@ async def test_send_morning_summary_with_events_lists_them():
 async def test_send_morning_summary_shows_local_time_for_utc_events(monkeypatch):
     """Regression: a 6:40 PM Pacific game arrived as 02:40 UTC and the summary
     said "2:40 AM". Times must be shown in the configured timezone."""
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime(2026, 11, 19, 7, 0, tzinfo=tz)
+
+    monkeypatch.setattr(reminders, "datetime", FrozenDatetime)
     monkeypatch.setenv("TIMEZONE", "America/Los_Angeles")
     bot = MagicMock()
     bot.send_message = AsyncMock()
@@ -150,6 +158,7 @@ async def test_send_morning_summary_shows_local_time_for_utc_events(monkeypatch)
         [
             {"summary": "Kraken game", "start": "2026-11-20T02:40:00Z"},
             {"summary": "Birthday", "start": "2026-11-19", "all_day": True},
+            {"summary": "Conference", "start": "2026-11-17T17:00:00Z"},
         ]
     )
     session.call_tool = AsyncMock(
@@ -160,6 +169,8 @@ async def test_send_morning_summary_shows_local_time_for_utc_events(monkeypatch)
     assert "Kraken game — 6:40 PM" in text
     assert "2:40 AM" not in text
     assert "Birthday — all day" in text
+    # Its start time would read as if it began today.
+    assert "Conference — in progress since Tue Nov 17" in text
 
 
 def test_format_time_converts_to_configured_timezone():

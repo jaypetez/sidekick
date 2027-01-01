@@ -68,7 +68,8 @@ class MCPServer:
                 types.Tool(
                     name="list_events",
                     description=(
-                        "List calendar events in a date range of at most 365 days. Each "
+                        "List calendar events in a date range of at most 365 days, including "
+                        "ones already in progress when it starts. Each "
                         "occurrence of a recurring series is listed separately, but all of "
                         "them have the same id: recurring_event_id is set, and "
                         "occurrence_start tells them apart."
