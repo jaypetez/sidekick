@@ -780,9 +780,11 @@ async def send_pre_event_reminders(
 
     for event in events:
         event_id = event.get("id")
-        start_str = event.get("start", "")
-        if not event_id or not start_str or "T" not in start_str:
-            continue  # no id, or an all-day event
+        start_str = event.get("start") or ""
+        # All-day events start at midnight UTC ("2026-11-19T00:00:00Z"), so only
+        # the flag identifies them.
+        if not event_id or event.get("all_day") or "T" not in start_str:
+            continue
 
         try:
             start_dt = datetime.fromisoformat(start_str)
