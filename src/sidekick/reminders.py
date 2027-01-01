@@ -588,6 +588,20 @@ async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None
         agent.clear_history(run_chat_id)
 
 
+def _weekday_names(day_of_week: str) -> str:
+    """Return ``day_of_week``, refusing numbers.
+
+    APScheduler counts from Monday = 0 and cron from Sunday = 0, so "1-5" would
+    run Tuesday to Saturday. Checked only for new values: a stored reminder keeps
+    the days it has been running on.
+    """
+    if any(c.isdigit() for c in str(day_of_week)):
+        raise ValueError(
+            f"day_of_week must use names, such as mon-fri or sat,sun, not numbers: {day_of_week!r}"
+        )
+    return day_of_week
+
+
 def add_reminder(
     scheduler: AsyncIOScheduler,
     agent: "SidekickAgent",
@@ -622,8 +636,8 @@ def add_reminder(
         schedule = {"type": "interval", "interval_minutes": interval_minutes}
     else:
         schedule = {"type": "cron", "hour": hour, "minute": minute}
-        if day_of_week:
-            schedule["day_of_week"] = day_of_week
+        if day_of_week is not None and day_of_week != "":
+            schedule["day_of_week"] = _weekday_names(day_of_week)
 
     reminder: dict[str, Any] = {
         "id": reminder_id,
@@ -767,7 +781,7 @@ def update_reminder(
         if minute is not None:
             schedule["minute"] = minute
         if day_of_week is not None:
-            schedule["day_of_week"] = day_of_week
+            schedule["day_of_week"] = _weekday_names(day_of_week)
         if enabled is not None:
             updated["enabled"] = enabled
 

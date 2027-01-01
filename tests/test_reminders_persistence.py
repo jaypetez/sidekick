@@ -77,7 +77,7 @@ def test_concurrent_adds_from_threads_are_not_lost(tmp_reminders_file, scheduler
     on the loop; read-modify-write must be serialized."""
     agent = MagicMock()
     threads = [
-        threading.Thread(target=reminders.add_reminder, args=(scheduler, agent, f"r{i}", 8, i, 1))
+        threading.Thread(target=reminders.add_reminder, args=(scheduler, agent, f"r{i}", 8, i))
         for i in range(25)
     ]
     for t in threads:

@@ -51,7 +51,8 @@ async def create(request: web.Request) -> web.Response:
             return error(
                 "invalid_field", "hour and minute must be integers (or give run_at)", status=400
             )
-    day_of_week = body.get("day_of_week") or None
+    day = body.get("day_of_week")
+    day_of_week = None if day in (None, "") else str(day)
     # Older CLIs always send 0, so only a real value is refused.
     if body.get("chat_id") not in (None, "", 0, "0"):
         return error(
@@ -103,7 +104,7 @@ async def update(request: web.Request) -> web.Response:
             message=str(message).strip() if message else None,
             hour=int(hour) if hour is not None else None,
             minute=int(minute) if minute is not None else None,
-            day_of_week=str(day) if day else None,
+            day_of_week=None if day in (None, "") else str(day),
             enabled=enabled,
             run_at=str(run_at) if run_at else None,
         )
