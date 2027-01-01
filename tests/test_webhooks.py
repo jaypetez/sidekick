@@ -79,6 +79,15 @@ def test_other_calendar_in_org_ignored():
     assert _parse(*signed(reminder_payload(calendar_id="cal_someone_else"))) is None
 
 
+def test_test_delivery_passes_the_calendar_filter():
+    """Chronary's docs: test payloads carry placeholder ids ending in ``_test``."""
+    sample = reminder_payload(event_id="evt_test", calendar_id="cal_test")
+    notice = _parse(*signed(sample, test=True))
+    assert notice is not None and notice.is_test
+    _, plain = format_reminder(notice, "UTC")
+    assert plain.startswith("[test] ⏰ Strategy sync starts now (")
+
+
 def test_calendar_filter_skipped_when_unconfigured():
     notice = _parse(*signed(reminder_payload(calendar_id="cal_x")), calendar_id=None)
     assert notice is not None
