@@ -12,6 +12,7 @@ Exposes sixteen tools to Claude:
 
 import asyncio
 import json
+import os
 from typing import Any
 
 import mcp.types as types
@@ -26,7 +27,9 @@ from .storage.sqlite_tasks import SQLiteTaskStore
 
 class MCPServer:
     def __init__(self) -> None:
-        self.timezone = runtime_config.timezone_name()
+        # Sidekick passes the timezone it is running with. runtime.json may hold
+        # a newer one that waits for a restart of Sidekick, not of this process.
+        self.timezone = os.environ.get("TIMEZONE", "").strip() or runtime_config.timezone_name()
         self._calendar: ChronaryProvider | None = None
         self._tasks_store: SQLiteTaskStore | None = None
         self._memory_store: SQLiteMemoryStore | None = None
