@@ -12,7 +12,6 @@ def _make_agent(scheduler=None, bot=None):
         mcp_session=session,
         scheduler=scheduler,
         bot=bot,
-        reminder_chat_id=-100123,
     )
 
 

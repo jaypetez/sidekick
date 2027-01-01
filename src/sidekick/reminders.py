@@ -275,6 +275,7 @@ def _write_reminders_file(reminders: list[dict[str, Any]]) -> None:
 
 
 _REMINDER_REQUIRED_KEYS = {"id", "message", "schedule"}
+# Entries saved by older versions have a "chat_id" that was never used.
 _REMINDER_ALLOWED_KEYS = _REMINDER_REQUIRED_KEYS | {"chat_id", "enabled"}
 
 
@@ -593,7 +594,6 @@ def add_reminder(
     message: str,
     hour: int | None,
     minute: int | None,
-    chat_id: int,
     day_of_week: str | None = None,
     interval_minutes: int | None = None,
     run_at: str | None = None,
@@ -627,7 +627,6 @@ def add_reminder(
 
     reminder: dict[str, Any] = {
         "id": reminder_id,
-        "chat_id": chat_id,
         "message": message,
         "schedule": schedule,
         "enabled": True,

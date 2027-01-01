@@ -58,8 +58,6 @@ async def create(request: web.Request) -> web.Response:
 
     day_of_week_raw = str(form.get("day_of_week", "")).strip()
     day_of_week = day_of_week_raw or None
-    chat_id_raw = str(form.get("chat_id", "")).strip()
-    chat_id = int(chat_id_raw) if chat_id_raw else 0
 
     try:
         await run_sync(
@@ -69,7 +67,6 @@ async def create(request: web.Request) -> web.Response:
             message,
             hour,
             minute,
-            chat_id,
             day_of_week,
             None,
             run_at,

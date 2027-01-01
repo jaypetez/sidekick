@@ -262,6 +262,15 @@ def test_reminders_add_required_args():
     body = requests[0].content.decode()
     assert '"hour":9' in body.replace(" ", "")
     assert '"minute":0' in body.replace(" ", "")
+    assert "chat_id" not in body
+
+
+def test_reminders_add_has_no_chat_id_flag(capsys):
+    """Reminders only go to REMINDER_CHAT_ID; the flag was accepted and ignored."""
+    args = ["reminders", "add", "--message", "x", "--hour", "9", "--minute", "0"]
+    with pytest.raises(SystemExit):
+        _run([*args, "--chat-id", "777"], response_data={"id": "reminder_1"})
+    assert "--chat-id" in capsys.readouterr().err
 
 
 def test_envelope_error_exits_nonzero_and_writes_stderr(capsys):

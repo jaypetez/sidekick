@@ -29,7 +29,6 @@ def register(parent: argparse._SubParsersAction[Any]) -> None:
         dest="day_of_week",
         help="e.g. 'mon,wed,fri' or 'sun'. Omit for daily.",
     )
-    add.add_argument("--chat-id", type=int, default=0, dest="chat_id")
     add.set_defaults(handler=_add)
 
     rm = sub.add_parser("rm", help="remove a custom reminder")
@@ -46,7 +45,7 @@ def _list(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _add(client: ApiClient, args: argparse.Namespace) -> None:
-    body: dict[str, Any] = {"message": args.message, "chat_id": args.chat_id}
+    body: dict[str, Any] = {"message": args.message}
     if args.run_at:
         body["run_at"] = args.run_at
     elif args.hour is None or args.minute is None:

@@ -465,12 +465,10 @@ async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None
         logger.exception("LLM client could not be built; chat is off until the settings are fixed")
         llm = UnavailableClient(str(exc))
 
-    reminder_chat_id = os.getenv("REMINDER_CHAT_ID")
     agent = SidekickAgent(
         mcp_session,
         scheduler=scheduler,
         bot=bot,
-        reminder_chat_id=int(reminder_chat_id) if reminder_chat_id else None,
         llm=llm,
     )
     await agent.load_tools()
@@ -505,6 +503,7 @@ async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None
         bot_data["web_task"] = web_task
         logger.info("Web dashboard enabled")
 
+    reminder_chat_id = os.getenv("REMINDER_CHAT_ID")
     if bot is not None and reminder_chat_id:
         # Background so a slow GitHub call never delays startup.
         bot_data["announce_task"] = watch_task(

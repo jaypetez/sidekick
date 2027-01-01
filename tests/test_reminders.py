@@ -75,7 +75,6 @@ def test_add_reminder_cron(mock_scheduler, mock_bot, tmp_reminders_file):
         message="Take out trash",
         hour=18,
         minute=0,
-        chat_id=-100123,
     )
     assert result["id"].startswith("reminder_")
     assert result["message"] == "Take out trash"
@@ -99,7 +98,6 @@ def test_add_reminder_with_day_of_week(mock_scheduler, mock_bot, tmp_reminders_f
         message="Prep lunches",
         hour=17,
         minute=0,
-        chat_id=-100123,
         day_of_week="sun",
     )
     assert result["schedule"]["day_of_week"] == "sun"
@@ -117,7 +115,6 @@ def test_remove_reminder_success(mock_scheduler, mock_bot, tmp_reminders_file):
         message="Test",
         hour=9,
         minute=0,
-        chat_id=-100,
     )
     result = remove_reminder(mock_scheduler, added["id"])
     assert result["status"] == "removed"
@@ -149,7 +146,6 @@ def test_update_reminder_custom(mock_scheduler, mock_bot, tmp_reminders_file):
         message="Old message",
         hour=9,
         minute=0,
-        chat_id=-100,
     )
     mock_scheduler.reset_mock()
 
