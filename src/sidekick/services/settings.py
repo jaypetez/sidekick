@@ -35,8 +35,20 @@ _LLM_AFFECTING_KEYS = frozenset(
 
 
 def snapshot(*, redacted: bool = True) -> dict[str, Any]:
-    """Return the effective values of every editable key."""
-    return runtime_config.as_dict(redacted=redacted)
+    """Return the effective values of every editable key.
+
+    Settings with a fixed set of choices come back as one of those, however
+    ``.env`` spells them (``0`` or ``off`` for ``false``), so the Settings page
+    can show the current choice.
+    """
+    from ..storage.sqlite_memory import memory_enabled
+
+    values = runtime_config.as_dict(redacted=redacted)
+    if values["SIDEKICK_MEMORY_ENABLED"]:
+        values["SIDEKICK_MEMORY_ENABLED"] = "true" if memory_enabled() else "false"
+    if values["PRE_EVENT_SOURCE"]:
+        values["PRE_EVENT_SOURCE"] = runtime_config.pre_event_source()
+    return values
 
 
 def sources() -> dict[str, str]:
