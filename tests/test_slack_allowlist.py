@@ -147,3 +147,33 @@ async def test_rate_limit_blocks_excess_messages(monkeypatch):
     assert default.await_count == 2
     last_call = say.await_args_list[-1]
     assert "too quickly" in last_call.kwargs["text"].lower()
+
+
+@pytest.mark.asyncio
+async def test_replies_stay_in_the_thread(monkeypatch):
+    """Answers, denials, rate-limit notices and command output all go there."""
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    monkeypatch.setenv("SIDEKICK_RATE_LIMIT_MAX", "2")
+    monkeypatch.setenv("SIDEKICK_RATE_LIMIT_WINDOW_SECONDS", "60")
+    ratelimit.reset_default_limiter()
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    p.register_default_handler(AsyncMock(return_value="ok"))
+    p.register_command("version", AsyncMock(return_value="v1"))
+    say = AsyncMock()
+
+    for user, text in (("U9", "hi"), ("U1", "hi"), ("U1", "/version"), ("U1", "hi")):
+        event = {"text": text, "channel": "C1", "user": user, "ts": "2.0", "thread_ts": "1.0"}
+        await on_message(event, say)
+    assert [c.kwargs["thread_ts"] for c in say.await_args_list] == ["1.0"] * 4
+
+
+@pytest.mark.asyncio
+async def test_reply_outside_a_thread_does_not_start_one(monkeypatch):
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    p.register_default_handler(AsyncMock(return_value="ok"))
+    say = AsyncMock()
+    await on_message({"text": "hi", "channel": "C1", "user": "U1", "ts": "2.0"}, say)
+    assert "thread_ts" not in say.await_args.kwargs

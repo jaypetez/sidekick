@@ -17,6 +17,7 @@ targets don't collide with Telegram's "tg:" ids).
 """
 
 import asyncio
+import functools
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -134,6 +135,9 @@ class SlackPlatform(ChatPlatform):
             channel = event.get("channel", "")
             user = event.get("user", "")
             chat_id = f"{CHAT_ID_PREFIX}:{channel}"
+            # Answer in the thread the message was posted in, if any.
+            if event.get("thread_ts"):
+                say = functools.partial(say, thread_ts=event["thread_ts"])
 
             # Optional channel allowlist — if set, only those channels. Checked
             # before the user so the bot stays silent everywhere else, instead of
