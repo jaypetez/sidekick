@@ -121,8 +121,10 @@ def parse_reminder(
     if not isinstance(data, dict):
         raise InvalidPayload("body is not a JSON object")
 
+    is_test = _header(headers, "X-Chronary-Test") == "1"
     delivered_calendar = data.get("calendar_id")
-    if calendar_id and delivered_calendar and delivered_calendar != calendar_id:
+    # A test delivery carries placeholder ids, never this calendar's.
+    if not is_test and calendar_id and delivered_calendar and delivered_calendar != calendar_id:
         return None
 
     event_id = data.get("event_id")
@@ -152,7 +154,7 @@ def parse_reminder(
         start_time=start_time,
         reminder_minutes=reminder_minutes,
         occurrence_start=occurrence if isinstance(occurrence, str) else None,
-        is_test=_header(headers, "X-Chronary-Test") == "1",
+        is_test=is_test,
     )
 
 
@@ -187,7 +189,9 @@ def format_reminder(
     current = (now or datetime.now(tz)).astimezone(tz)
     clock = local.strftime("%I:%M %p").lstrip("0")
     when = clock if local.date() == current.date() else f"{local:%a %b} {local.day}, {clock}"
-    if notice.start_time <= current:
+    if notice.is_test and notice.start_time <= current:
+        status = "starts now"  # a fixed sample event, whose date is in the past
+    elif notice.start_time <= current:
         # Chronary retries for hours after an outage, so this can be late.
         status = "already started"
     else:

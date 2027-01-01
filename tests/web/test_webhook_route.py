@@ -106,6 +106,15 @@ async def test_paused_by_the_user_acks_without_sending(hook_client, bot, bot_dat
 
 
 @pytest.mark.asyncio
+async def test_sample_test_delivery_reaches_telegram(hook_client, bot):
+    sample = reminder_payload(event_id="evt_test", calendar_id="cal_test")
+    resp = await _post(hook_client, sample, delivery_id="whd_sample", test=True)
+    assert resp.status == 200
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_zero_lead_time_stops_webhook_reminders(hook_client, bot):
     """0 turns reminders off live; a later non-zero value turns them back on."""
     runtime_config.set_value("PRE_EVENT_REMINDER_MINUTES", "0")
