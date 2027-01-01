@@ -68,8 +68,7 @@ const type = (key, text) => {
 const badge = (key) => fields[key].container.meta.children[0].textContent;
 const reset = (key) => fields[key].container.meta.children[1].handlers.click();
 const save = async () => {
-  form.handlers.submit({ preventDefault() {} });
-  await settle();
+  await form.handlers.submit({ preventDefault() {} });
   return patches.at(-1);
 };
 const out = await (async () => { SCENARIO })();
