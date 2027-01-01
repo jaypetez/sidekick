@@ -130,7 +130,7 @@ class SlackPlatform(ChatPlatform):
             if event.get("bot_id"):
                 return
 
-            text = event.get("text", "").strip()
+            text = _unescape(event.get("text", "")).strip()
             channel = event.get("channel", "")
             user = event.get("user", "")
             chat_id = f"{CHAT_ID_PREFIX}:{channel}"
@@ -192,6 +192,16 @@ class SlackPlatform(ChatPlatform):
                 reply = "Sorry, something went wrong. Please try again."
             if reply:
                 await say(text=reply, mrkdwn=True)
+
+
+def _unescape(text: str) -> str:
+    """Decode the three characters Slack escapes in message text.
+
+    Only ``&``, ``<`` and ``>`` are escaped, so ``html.unescape`` would decode
+    too much. ``&amp;`` goes last: a typed "&lt;" arrives as ``&amp;lt;`` and
+    must be decoded once, not twice.
+    """
+    return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
 
 
 def _strip_prefix(chat_id: str) -> str:
