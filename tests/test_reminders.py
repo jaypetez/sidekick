@@ -260,6 +260,27 @@ async def test_send_custom_reminder_falls_back_on_agent_error(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_send_custom_reminder_falls_back_when_cut_off_before_any_text(monkeypatch):
+    """A bare "reply was cut off" note must not replace the reminder text."""
+    from sidekick.agent import SidekickAgent
+    from sidekick.llm.ollama import OllamaClient
+
+    monkeypatch.setenv("REMINDER_CHAT_ID", "-100999")
+    client = MagicMock()
+    client.chat = AsyncMock(return_value={"message": {"content": ""}, "done_reason": "length"})
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    agent = SidekickAgent(
+        mcp_session=MagicMock(), bot=bot, llm=OllamaClient(model="m", client=client)
+    )
+
+    await send_custom_reminder(agent, "Take out the trash")
+
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["text"] == "Reminder: Take out the trash"
+
+
+@pytest.mark.asyncio
 async def test_send_custom_reminder_falls_back_on_empty_reply(monkeypatch):
     """The agent's "(no response)" placeholder must not replace the reminder text."""
     from types import SimpleNamespace
