@@ -48,7 +48,10 @@ from .allowlist import (  # noqa: E402
     parse_int_csv,
     warn_if_empty,
 )
-from .logging_setup import install_redaction_filter  # noqa: E402
+from .logging_setup import (  # noqa: E402
+    install_redacting_excepthook,
+    install_redaction_filter,
+)
 from .platforms.base import IncomingMessage  # noqa: E402
 from .ratelimit import get_default_limiter  # noqa: E402
 from .reminders import load_custom_reminders, setup_scheduler  # noqa: E402
@@ -585,6 +588,8 @@ async def _run_web_only() -> None:
 
 
 def main() -> None:
+    # An error that ends the process (a rejected bot token, say) bypasses logging.
+    install_redacting_excepthook()
     token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
     if not token:
         logger.info("TELEGRAM_BOT_TOKEN not set — starting in web-only mode")

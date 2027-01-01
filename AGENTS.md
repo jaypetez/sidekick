@@ -103,7 +103,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 ### Settings, state files, services, CLI
 
 - **State files** come from `paths.py` (`config_dir()`, `db_path()`, `reminders_file()`, `personality_file()`): the per-file env var wins, else `$SIDEKICK_CONFIG_DIR/<name>`. If the new location is missing but `~/.config/sidekick/<name>` exists, the legacy file is used with a warning. **Never hard-code `~/.config/sidekick`.**
-- **Settings** go through `runtime_config.get()` / `timezone_name()`, **not** `os.getenv` — `runtime_config` layers editable overrides (`EDITABLE_KEYS`) from `runtime.json` over the environment, so `os.getenv` silently ignores settings-page edits. `validate()` gates writes; `SECRET_KEYS` are redacted; `RESTART_REQUIRED_KEYS` is currently `{"TIMEZONE"}`.
+- **Settings** go through `runtime_config.get()` / `timezone_name()`, **not** `os.getenv` — `runtime_config` layers editable overrides (`EDITABLE_KEYS`) from `runtime.json` over the environment, so `os.getenv` silently ignores settings-page edits. `validate()` gates writes; `SECRET_KEYS` are redacted; `URL_KEYS` have embedded credentials masked, and `validate()` rejects a value that still contains the mask; `RESTART_REQUIRED_KEYS` is currently `{"TIMEZONE"}`.
 - **Every env var must be catalogued.** `config_catalog.py::CATALOG` is the single source of truth (group, label, default, secret). `tests/test_config_catalog.py` scans `src/` and fails on any uncatalogued `os.getenv("X")` / `runtime_config.get("X")`. Also add operator-facing vars to `.env.example`. Secrets are never returned by the System page or `/api/config`, not even a preview.
 - `services/` holds framework-free business logic shared by HTML handlers, `/api`, and the CLI. `services/settings.update()` validates a whole batch, rebuilds the LLM client for LLM keys, re-applies built-in reminder jobs, and reports `restart_required`.
 - `cli/` is `sidekick-cli`, a sync httpx client over `/api`. It sends `SIDEKICK_API_TOKEN` (falling back to `SIDEKICK_WEB_AUTH_TOKEN`) as a bearer, otherwise fetches `/_csrf` first.
@@ -112,7 +112,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 - `allowlist.py` — Telegram/Slack user allowlists. **Closed by default**: an empty `TELEGRAM_ALLOWED_USER_IDS` / `SLACK_ALLOWED_USER_IDS` rejects everyone.
 - `ratelimit.py` — token-bucket limiter (`SIDEKICK_RATE_LIMIT_*`), keyed per user on Telegram and Slack and per client address on web `POST /chat`.
-- `logging_setup.py` — log filter that redacts tokens, keys and secrets.
+- `logging_setup.py` — log filter (messages and tracebacks) and uncaught-exception hook that redact tokens, keys and secrets; `mask_url_credentials()` for URLs shown to people or put in error messages.
 - `telegram_format.py` — MarkdownV2 escaping with a plaintext fallback.
 - `util.py` — `run_sync`, `watch_task` (logs crashes of background tasks), `slack_configured`, `is_loopback_host`.
 - `init_cli.py` — `sidekick-init`; `webhook_cli.py` — `sidekick-webhook`.

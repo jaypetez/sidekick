@@ -27,6 +27,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from .. import runtime_config
+from ..logging_setup import mask_url_credentials
 from .base import LLMClient
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ class OllamaClient(LLMClient):
             response = await client.chat(**chat_kwargs)
         except TimeoutError as exc:
             raise RuntimeError(
-                f"Ollama request timed out talking to {self._base_url} "
+                f"Ollama request timed out talking to {mask_url_credentials(self._base_url)} "
                 f"(model {self.model}). Is the server reachable and the model pulled?"
             ) from exc
         except Exception as exc:
@@ -90,7 +91,8 @@ class OllamaClient(LLMClient):
             # hierarchy isn't part of our public surface, so catch broadly and
             # re-raise with a clear message the agent layer can surface to the user.
             raise RuntimeError(
-                f"Ollama call failed against {self._base_url} (model {self.model}): {exc}"
+                f"Ollama call failed against {mask_url_credentials(self._base_url)} "
+                f"(model {self.model}): {exc}"
             ) from exc
 
         return _response_ollama_to_anthropic(response)
@@ -99,7 +101,13 @@ class OllamaClient(LLMClient):
         if self._client is None:
             import ollama
 
-            self._client = ollama.AsyncClient(host=self._base_url)
+            try:
+                self._client = ollama.AsyncClient(host=self._base_url)
+            except Exception:
+                # Not chained: a URL parsing error can quote part of a password.
+                raise RuntimeError(
+                    f"OLLAMA_BASE_URL is not a valid URL: {mask_url_credentials(self._base_url)}"
+                ) from None
         return self._client
 
 

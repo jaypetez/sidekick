@@ -255,6 +255,8 @@ def test_empty_env_value_shows_effective_default(monkeypatch):
         ("http://user:hunter2@gpu-box:11434", "http://***@gpu-box:11434"),
         ("https://token@example.com/path", "https://***@example.com/path"),
         ("http://gpu-box:11434", "http://gpu-box:11434"),
+        ("user:hunter2@gpu-box:11434", "***@gpu-box:11434"),
+        ("http://user:hunter2/#@gpu-box:11434", "http://***@gpu-box:11434"),
     ],
 )
 def test_url_credentials_are_masked(monkeypatch, raw, shown):

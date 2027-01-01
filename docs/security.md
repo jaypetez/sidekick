@@ -106,7 +106,12 @@ only intended user. The threat model assumes:
   `SIDEKICK_API_TOKEN` (falling back to `SIDEKICK_WEB_AUTH_TOKEN`) as a
   bearer token. The System page, `/api/system` and `/api/config` never
   return secret values — only set / not set — and mask credentials
-  embedded in URLs.
+  embedded in URLs. `/api/settings`, which the Settings page and
+  `sidekick-cli settings` read, masks them too: `OLLAMA_BASE_URL` shows its
+  user name and password as `***`. Saving the masked value unchanged keeps
+  the stored one. Any other value that still contains the mask is rejected,
+  so the stored password is never overwritten by the mask or sent to a
+  different host.
 - **In Docker**: `127.0.0.1` inside the container is _not_ the host's
   loopback, so the container must bind `SIDEKICK_WEB_HOST=0.0.0.0`, which
   makes `SIDEKICK_WEB_AUTH_TOKEN` mandatory. The bundled
@@ -205,10 +210,15 @@ your use case.
 - **CSP allows inline scripts**. `'unsafe-inline'` remains in
   `script-src` until the inline bootstraps are moved to files or pinned.
 - **Logs are unstructured**. The redaction filter in
-  `src/sidekick/logging_setup.py` scrubs values after common secret
-  keywords (`api_key`, `token`, `secret`, `password`, `authorization`,
-  `bearer`) and bare Telegram bot tokens, but it is best-effort —
-  arbitrary base64 blobs will not be redacted.
+  `src/sidekick/logging_setup.py` scrubs log messages and tracebacks. It
+  covers values after common secret keywords (`api_key`, `token`, `secret`,
+  `password`, `authorization`, `bearer`), including quoted JSON or dict
+  keys and `Authorization: Bearer …` headers, credentials embedded in
+  URLs, and bare Telegram bot tokens. The traceback `sidekick` prints when
+  an uncaught error ends the process is scrubbed the same way. It is
+  best-effort: arbitrary base64 blobs are not redacted, an ordinary word
+  after a keyword may be, and the MCP subprocess, `sidekick-init` and
+  `sidekick-webhook` don't install it.
 
 ## Reporting vulnerabilities
 

@@ -219,3 +219,25 @@ async def test_chat_wraps_timeout_in_runtime_error():
 
     with pytest.raises(RuntimeError, match="Ollama request timed out"):
         await llm.chat(system="x", messages=[], tools=[])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [ConnectionRefusedError("nope"), TimeoutError()])
+async def test_chat_errors_mask_url_credentials(error):
+    fake_client = SimpleNamespace(chat=AsyncMock(side_effect=error))
+    llm = OllamaClient(model="m", client=fake_client, base_url="http://user:hunter2@gpu-box:11434")
+
+    with pytest.raises(RuntimeError) as excinfo:
+        await llm.chat(system="x", messages=[], tools=[])
+    assert "http://***@gpu-box:11434" in str(excinfo.value)
+    assert "hunter2" not in str(excinfo.value)
+
+
+@pytest.mark.asyncio
+async def test_unusable_url_error_does_not_quote_the_password():
+    import traceback
+
+    llm = OllamaClient(model="m", base_url="http://user:hunter2/x@gpu-box:11434")
+    with pytest.raises(RuntimeError, match="OLLAMA_BASE_URL is not a valid URL") as excinfo:
+        await llm.chat(system="x", messages=[], tools=[])
+    assert "hunter2" not in "".join(traceback.format_exception(excinfo.value))

@@ -107,3 +107,120 @@ def test_httpx_logger_is_quiet_after_bot_import() -> None:
     import sidekick.bot  # noqa: F401
 
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Authorization: Bearer FAKEVALUE",
+        "authorization=Bearer FAKEVALUE",
+        "Authorization: Basic FAKEVALUE",
+        "Bearer FAKEVALUE",
+        '{"api_key": "FAKEVALUE"}',
+        "{'api_key': 'FAKEVALUE'}",
+        "{b'api_key': b'FAKEVALUE'}",
+        '{"Authorization": "Bearer FAKEVALUE"}',
+        '{"password":"two words, FAKEVALUE"}',
+        r'{"password": "a\"FAKEVALUE"}',
+        r'{"body": "{\"api_key\": \"FAKEVALUE\"}"}',
+        '{"api_key": "FAKEVALUE',  # cut short
+        "connecting to http://user:FAKEVALUE@gpu-box:11434/api",
+    ],
+)
+def test_redacts_common_credential_shapes(text: str) -> None:
+    out = safe_repr(text)
+    assert "FAKEVALUE" not in out
+    assert "[REDACTED]" in out or "***@" in out
+    assert safe_repr(out) == out  # the filter can run twice on one record
+
+
+def test_redaction_keeps_the_rest_of_the_text() -> None:
+    assert (
+        safe_repr('{"api_key": "FAKEVALUE", "model": "m"} from http://host:1/a')
+        == '{"api_key": "[REDACTED]", "model": "m"} from http://host:1/a'
+    )
+    assert safe_repr("Authorization: Bearer FAKEVALUE ok") == "Authorization: Bearer [REDACTED] ok"
+    assert safe_repr("max_tokens: 1024, mail a@example.com") == (
+        "max_tokens: 1024, mail a@example.com"
+    )
+
+
+def test_filter_redacts_secret_named_only_in_format_string(
+    caplog: pytest.LogCaptureFixture, redacted_root: logging.Logger
+) -> None:
+    logging.getLogger("sidekick.test.redact").warning("token=%s for %s", "FAKEVALUE", "alice")
+    assert "token=[REDACTED] for alice" in caplog.text
+
+
+def test_filter_survives_unformattable_record(
+    caplog: pytest.LogCaptureFixture, redacted_root: logging.Logger
+) -> None:
+    logging.getLogger("sidekick.test.redact").warning("count %d", "token=FAKEVALUE")
+    assert "count %d" in caplog.text
+    assert "FAKEVALUE" not in caplog.text
+
+
+def test_filter_redacts_traceback_but_keeps_it(
+    caplog: pytest.LogCaptureFixture, redacted_root: logging.Logger
+) -> None:
+    try:
+        try:
+            raise ValueError(f"The token `{_FAKE_BOT_TOKEN}` was rejected by the server.")
+        except ValueError as exc:
+            raise RuntimeError("startup failed") from exc
+    except RuntimeError:
+        logging.getLogger("sidekick.test.redact").exception("boom")
+    assert "AAH4fake" not in caplog.text
+    assert "Traceback (most recent call last)" in caplog.text
+    assert "test_logging_redaction.py" in caplog.text
+    assert "was rejected by the server." in caplog.text
+    assert "RuntimeError: startup failed" in caplog.text
+
+
+def test_filter_redacts_stack_info(
+    caplog: pytest.LogCaptureFixture, redacted_root: logging.Logger
+) -> None:
+    record = logging.LogRecord("x", logging.INFO, "f.py", 1, "hi", (), None)
+    record.stack_info = "Stack:\n  password=FAKEVALUE"
+    logging.getLogger("sidekick.test.redact").handle(record)
+    assert "Stack:" in caplog.text
+    assert "FAKEVALUE" not in caplog.text
+
+
+def test_uncaught_exception_is_redacted_on_stderr() -> None:
+    """Run a real interpreter: the hook has to cover what Python itself prints."""
+    import subprocess
+    import sys
+
+    code = (
+        "from sidekick.logging_setup import install_redacting_excepthook\n"
+        "install_redacting_excepthook()\n"
+        "parts = ['123456789', 'AAH4fake' * 5]\n"
+        "raise RuntimeError('rejected ' + ':'.join(parts))\n"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 1
+    assert "Traceback (most recent call last)" in proc.stderr
+    assert "RuntimeError: rejected bot123456789:[REDACTED]" in proc.stderr
+    assert "AAH4fake" not in proc.stderr
+
+
+@pytest.mark.parametrize(
+    ("raw", "shown"),
+    [
+        ("http://user:hunter2@gpu-box:11434", "http://***@gpu-box:11434"),
+        ("user:hunter2@gpu-box:11434", "***@gpu-box:11434"),
+        ("http://user:hun/ter2@gpu-box", "http://***@gpu-box"),
+        ("http://user:hun#ter2@gpu-box", "http://***@gpu-box"),
+        ("http://user:hun@ter2@gpu-box", "http://***@gpu-box"),
+        ("user:x://hunter2@gpu-box", "***@gpu-box"),
+        ("http://user:hunter2@gpu-box:abc", "http://***@gpu-box:abc"),
+        ("http://gpu-box:11434", "http://gpu-box:11434"),
+        ("gpu-box:11434", "gpu-box:11434"),
+    ],
+)
+def test_mask_url_credentials(raw: str, shown: str) -> None:
+    from sidekick.logging_setup import mask_url_credentials
+
+    assert mask_url_credentials(raw) == shown
+    assert mask_url_credentials(shown) == shown
