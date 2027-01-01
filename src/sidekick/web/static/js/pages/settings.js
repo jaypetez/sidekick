@@ -39,6 +39,9 @@ function syncProviderVisibility() {
   const provider = (form.elements["LLM_PROVIDER"].value || "anthropic").toLowerCase();
   for (const fs of form.querySelectorAll("fieldset[data-provider]")) {
     fs.hidden = fs.dataset.provider !== provider;
+    // The browser also validates hidden fields, and blocks saving without being
+    // able to show why. It skips disabled ones; their changes are still saved.
+    fs.disabled = fs.hidden;
   }
 }
 

@@ -39,7 +39,9 @@ for (const name of [KEY, "TIMEZONE", "CLAUDE_MODEL"]) {
 const clear = new Stub({ dataset: { clear: KEY } });
 const form = new Stub({ elements: { ...fields, LLM_PROVIDER: Object.assign([], { value: "anthropic" }) } });
 form.querySelector = (sel) => fields[(sel.match(/^\\[name="(.+)"\\]$/) || [])[1]] || null;
-form.querySelectorAll = (sel) => (sel === "button[data-clear]" ? [clear] : []);
+const fieldsets = ["anthropic", "ollama"].map((provider) => new Stub({ dataset: { provider } }));
+form.querySelectorAll = (sel) =>
+  ({ "button[data-clear]": [clear], "fieldset[data-provider]": fieldsets })[sel] || [];
 const byId = { "settings-form": form };
 globalThis.document = {
   getElementById: (id) => (byId[id] ||= new Stub()),
@@ -92,6 +94,14 @@ def _run(tmp_path: Path, scenario: str) -> Any:
 
 def test_clear_alone_removes_the_secret(tmp_path):
     assert _run(tmp_path, "clear.handlers.click(); return save();") == {"ANTHROPIC_API_KEY": ""}
+
+
+def test_hidden_provider_section_is_not_validated(tmp_path):
+    """An invalid number in it would block Save without a visible message."""
+    result = _run(
+        tmp_path, "return fieldsets.map((f) => [f.dataset.provider, f.hidden, f.disabled]);"
+    )
+    assert result == [["anthropic", False, False], ["ollama", True, True]]
 
 
 def test_typing_after_clear_saves_the_new_secret(tmp_path):
