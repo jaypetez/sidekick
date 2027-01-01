@@ -50,7 +50,7 @@ def test_list_events_uses_timezone_for_boundaries():
     provider = _make_provider(client=client, timezone="America/Los_Angeles")
     provider.list_events({"start_date": "2026-04-01", "end_date": "2026-04-01"})
 
-    kwargs = client.events.list.call_args.kwargs
+    kwargs = client.events.list.call_args_list[0].kwargs
     assert kwargs["start_after"] == "2026-03-31T23:59:59Z"
     assert kwargs["start_before"] == "2026-04-02T06:59:59Z"
 
@@ -506,7 +506,7 @@ def test_list_events_stays_within_the_expansion_limit():
     client.events.list.return_value = []
 
     provider.list_events({"start_date": "2026-01-01", "end_date": "2026-12-31"})
-    kwargs = client.events.list.call_args.kwargs
+    kwargs = client.events.list.call_args_list[0].kwargs
     span = datetime.fromisoformat(kwargs["start_before"]) - datetime.fromisoformat(
         kwargs["start_after"]
     )
@@ -819,3 +819,57 @@ def test_events_dropped_from_the_window_do_not_count_as_results():
 
     assert _ids(provider, "2026-11-19", "2026-11-19") == [e["id"] for e in day]
     assert _ids(provider, "2026-11-19", "2026-11-19", max_results=1) == ["day0"]
+
+
+# -------------------------------------------------------------------
+# Events already in progress when the window opens
+# -------------------------------------------------------------------
+
+
+def _span(event_id, start, end, *, all_day=False):
+    return {**_raw_event(event_id, start, all_day=all_day), "end_time": end}
+
+
+@pytest.mark.parametrize("strict", [True, False])
+@pytest.mark.parametrize("timezone", ["America/Los_Angeles", "UTC", "Asia/Tokyo"])
+def test_events_in_progress_are_listed_once(timezone, strict):
+    events = [
+        # All-day ends are exclusive: this one covers Nov 16 to 18.
+        _span("vacation", "2026-11-16T00:00:00Z", "2026-11-19T00:00:00Z", all_day=True),
+        _span("conference", "2026-11-16T12:00:00Z", "2026-11-20T12:00:00Z"),
+        _span("over", "2026-11-16T12:00:00Z", "2026-11-16T13:00:00Z"),
+        _span("today", "2026-11-18T12:00:00Z", "2026-11-18T13:00:00Z"),
+    ]
+    provider = _make_provider(client=_windowed_client(events, strict=strict), timezone=timezone)
+
+    assert _ids(provider, "2026-11-18", "2026-11-18") == ["vacation", "conference", "today"]
+    assert _ids(provider, "2026-11-19", "2026-11-19") == ["conference"]
+    assert _ids(provider, "2026-11-16", "2026-11-18") == [
+        "vacation",
+        "conference",
+        "over",
+        "today",
+    ]
+
+
+def test_event_ending_at_midnight_is_over():
+    events = [_span("party", "2026-11-18T20:00:00Z", "2026-11-19T00:00:00Z")]
+    provider = _make_provider(client=_windowed_client(events, strict=False), timezone="UTC")
+    assert _ids(provider, "2026-11-19", "2026-11-19") == []
+
+
+def test_events_in_progress_do_not_push_out_the_windows_own():
+    trips = [_span(f"trip{i}", f"2026-11-1{i}T00:00:00Z", "2026-12-01T00:00:00Z") for i in range(3)]
+    day = [_span(f"day{i}", f"2026-11-19T1{i}:00:00Z", "2026-11-19T20:00:00Z") for i in range(3)]
+    client = _windowed_client(trips + day, strict=False)
+    provider = _make_provider(client=client, timezone="UTC")
+
+    assert _ids(provider, "2026-11-19", "2026-11-19", max_results=4) == [
+        "trip2",
+        "day0",
+        "day1",
+        "day2",
+    ]
+    client.events.list.reset_mock()
+    assert _ids(provider, "2026-11-19", "2026-11-19", max_results=3) == ["day0", "day1", "day2"]
+    client.events.list.assert_called_once()

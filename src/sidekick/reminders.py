@@ -893,7 +893,13 @@ async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: st
     else:
         lines = [f"Good morning! Here's what's on the calendar today ({today}):\n"]
         for e in events:
-            start = "all day" if e.get("all_day") else _format_time(e.get("start", ""), tz)
+            began = None if e.get("all_day") else timefmt.to_local(e.get("start") or "", tz)
+            if e.get("all_day"):
+                start = "all day"
+            elif began is not None and began.date().isoformat() < today:
+                start = f"in progress since {began.strftime('%a %b %d')}"
+            else:
+                start = _format_time(e.get("start", ""), tz)
             lines.append(f"• {e.get('summary') or '(untitled)'} — {start}")
         text = "\n".join(lines)
 

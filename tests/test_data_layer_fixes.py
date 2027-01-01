@@ -135,7 +135,10 @@ def test_list_events_follows_pages():
         {"start_date": "2026-04-01", "end_date": "2026-04-30", "max_results": 200}
     )
     assert [e["id"] for e in events] == [f"evt_{i}" for i in range(135)]
-    assert client.events.list.call_count == 2
+    # Two pages for the window; the look-back for events in progress is separate.
+    calls = client.events.list.call_args_list
+    window = calls[0].kwargs["start_after"]
+    assert [c.kwargs["offset"] for c in calls if c.kwargs["start_after"] == window] == [None, 100]
 
 
 def test_list_events_respects_max_results_and_cap():
