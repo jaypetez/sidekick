@@ -125,3 +125,18 @@ async def test_store_errors_are_redacted(tasks_client, task_store, path, call, b
     resp = await tasks_client.post(path, json=body)
     assert resp.status == 502
     assert (await resp.json())["error"]["message"] == "token=[REDACTED]"
+
+
+@pytest.mark.asyncio
+async def test_blank_list_name_is_refused(aiohttp_client, bot_data, tmp_path):
+    from sidekick.storage.sqlite_tasks import SQLiteTaskStore
+
+    store = SQLiteTaskStore(str(tmp_path / "tasks.db"))
+    raw = await aiohttp_client(make_app(bot_data=bot_data, task_store=store))
+    api = CsrfClient(raw)
+    resp = await api.post("/api/tasks/%20/items", json={"title": "milk"})
+    assert resp.status == 400
+    assert "blank" in (await resp.json())["error"]["message"]
+    resp = await api.post("/tasks/%20/items", data={"title": "milk"}, allow_redirects=False)
+    assert resp.status == 400
+    assert store.list_task_lists({}) == []

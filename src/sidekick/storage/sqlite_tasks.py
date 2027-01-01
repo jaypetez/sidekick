@@ -47,6 +47,9 @@ CREATE INDEX IF NOT EXISTS idx_tasks_list_status
 """
 
 
+BLANK_LIST_NAME = "the list name cannot be blank"
+
+
 def default_db_path() -> str:
     """Effective tasks database path (``SIDEKICK_DB_PATH`` or the default)."""
     return _default_db_path()
@@ -77,6 +80,11 @@ def _connect(db_path: str) -> sqlite3.Connection:
     return conn
 
 
+def _fold(text: str) -> str:
+    """Names and titles are the same if they only differ in case or outer spaces."""
+    return text.strip().casefold()
+
+
 class SQLiteTaskStore(TaskStore):
     def __init__(
         self, db_path: str | None = None, *, conn: sqlite3.Connection | None = None
@@ -94,6 +102,7 @@ class SQLiteTaskStore(TaskStore):
         # NOCASE only folds A-Z. Used in queries only, never in the schema, so
         # other connections can still open the file without this function.
         self._conn.create_function("casefold", 1, str.casefold, deterministic=True)
+        self._conn.create_function("fold", 1, _fold, deterministic=True)
         # One connection is shared by every executor thread; see _connect().
         self._lock = threading.RLock()
 
@@ -113,20 +122,25 @@ class SQLiteTaskStore(TaskStore):
     # ------------------------------------------------------------------
 
     def find_task_list(self, list_name: str) -> int | None:
-        """Find a task list id by name (case-insensitive). Returns None if absent.
+        """Find a task list id by name, ignoring case and surrounding spaces.
 
         Older databases can hold lists that differ only in non-ASCII case
-        ("Épicerie" and "épicerie"). The NOCASE match, of which there is at
-        most one, wins, so each stays reachable. A name that fits several
-        lists equally well matches none of them, rather than a guess.
+        ("Épicerie" and "épicerie") or in spaces ("Groceries" and
+        "Groceries "). The closest spelling wins, so each stays reachable. A
+        name that fits several lists equally well matches none of them,
+        rather than a guess.
         """
+        name = list_name.strip()
         with self._lock:
             rows = self._conn.execute(
-                "SELECT id, name = ? COLLATE NOCASE AS close FROM task_lists "
-                "WHERE casefold(name) = casefold(?) ORDER BY close DESC LIMIT 2",
-                (list_name, list_name),
+                "SELECT id, CASE WHEN name = ? COLLATE NOCASE THEN 0 "
+                "WHEN casefold(name) = casefold(?) THEN 1 "
+                "WHEN name = ? COLLATE NOCASE THEN 2 "
+                "WHEN casefold(name) = casefold(?) THEN 3 ELSE 4 END AS distance "
+                "FROM task_lists WHERE fold(name) = fold(?) ORDER BY distance LIMIT 2",
+                (list_name, list_name, name, name, name),
             ).fetchall()
-        if rows and (rows[0]["close"] or len(rows) == 1):
+        if rows and (len(rows) == 1 or rows[0]["distance"] < rows[1]["distance"]):
             return int(rows[0]["id"])
         return None
 
@@ -135,16 +149,23 @@ class SQLiteTaskStore(TaskStore):
             return self._get_or_create_locked(list_name)
 
     def _get_or_create_locked(self, list_name: str) -> int:
-        """Caller holds the lock / transaction. Race-free: one INSERT statement.
+        """Caller holds the lock / transaction. Raises ValueError on a blank name.
 
-        Inserts unless ``find_task_list`` would already find a match.
+        The INSERT checks again, so another process creating the same list in
+        between doesn't cause a duplicate.
         """
+        list_id = self.find_task_list(list_name)
+        if list_id is not None:
+            return list_id
+        name = list_name.strip()
+        if not name:
+            raise ValueError(BLANK_LIST_NAME)
         self._conn.execute(
             "INSERT OR IGNORE INTO task_lists (name) SELECT ? WHERE "
-            "(SELECT COUNT(*) FROM task_lists WHERE casefold(name) = casefold(?)) != 1",
-            (list_name, list_name),
+            "(SELECT COUNT(*) FROM task_lists WHERE fold(name) = fold(?)) != 1",
+            (name, name),
         )
-        list_id = self.find_task_list(list_name)
+        list_id = self.find_task_list(name)
         assert list_id is not None
         return list_id
 
@@ -152,9 +173,9 @@ class SQLiteTaskStore(TaskStore):
         return {"error": f"Task list '{list_name}' not found"}
 
     def find_task_by_title(self, list_id: int, title: str) -> dict[str, Any] | None:
-        """First incomplete task matching ``title`` exactly (case-insensitive).
+        """First incomplete task with this title, ignoring case and outer spaces.
 
-        The closest spelling wins when several titles differ only in case.
+        The closest spelling wins when several titles match.
 
         **Behavior change (PR #1 of security tier):** previously this used a
         ``LIKE %title%`` partial match, which the web UI relied on to map
@@ -167,9 +188,10 @@ class SQLiteTaskStore(TaskStore):
             row = self._conn.execute(
                 "SELECT id, title, status FROM tasks "
                 "WHERE list_id = ? AND status = 'incomplete' "
-                "AND casefold(title) = casefold(?) "
-                "ORDER BY title = ? DESC, title = ? COLLATE NOCASE DESC, id LIMIT 1",
-                (list_id, title, title, title),
+                "AND fold(title) = fold(?) "
+                "ORDER BY title = ? DESC, title = ? COLLATE NOCASE DESC, "
+                "casefold(title) = casefold(?) DESC, id LIMIT 1",
+                (list_id, title, title, title, title),
             ).fetchone()
         return dict(row) if row else None
 
@@ -235,13 +257,17 @@ class SQLiteTaskStore(TaskStore):
             return {"error": "items must be a list of task titles"}
         if not all(isinstance(item, str) and item.strip() for item in items):
             return {"error": "every item must be a non-empty string"}
+        items = [item.strip() for item in items]
         with self._tx() as conn:
-            list_id = self._get_or_create_locked(args["list_name"])
+            try:
+                list_id = self._get_or_create_locked(args["list_name"])
+            except ValueError as exc:
+                return {"error": str(exc)}
             conn.executemany(
                 "INSERT INTO tasks (list_id, title) VALUES (?, ?)",
                 [(list_id, item) for item in items],
             )
-        return {"status": "added", "items": list(items), "list": args["list_name"]}
+        return {"status": "added", "items": items, "list": args["list_name"]}
 
     def complete_task(self, args: dict[str, Any]) -> dict[str, Any]:
         with self._tx() as conn:
@@ -302,6 +328,9 @@ class SQLiteTaskStore(TaskStore):
         return {"status": "deleted", "list": args["list_name"]}
 
     def rename_task_list(self, args: dict[str, Any]) -> dict[str, Any]:
+        new_name = args["new_name"].strip()
+        if not new_name:
+            return {"error": BLANK_LIST_NAME}
         try:
             with self._tx() as conn:
                 list_id = self.find_task_list(args["list_name"])
@@ -309,16 +338,16 @@ class SQLiteTaskStore(TaskStore):
                     return self._missing_list(args["list_name"])
                 cur = conn.execute(
                     "UPDATE task_lists SET name = ? WHERE id = ? AND NOT EXISTS "
-                    "(SELECT 1 FROM task_lists WHERE casefold(name) = casefold(?) AND id != ?)",
-                    (args["new_name"], list_id, args["new_name"], list_id),
+                    "(SELECT 1 FROM task_lists WHERE fold(name) = fold(?) AND id != ?)",
+                    (new_name, list_id, new_name, list_id),
                 )
         except sqlite3.IntegrityError:
             # _tx() already rolled back — no transaction left open.
-            return {"error": f"A task list named '{args['new_name']}' already exists"}
+            return {"error": f"A task list named '{new_name}' already exists"}
         if cur.rowcount == 0:
-            return {"error": f"A task list named '{args['new_name']}' already exists"}
+            return {"error": f"A task list named '{new_name}' already exists"}
         return {
             "status": "renamed",
             "old_name": args["list_name"],
-            "new_name": args["new_name"],
+            "new_name": new_name,
         }

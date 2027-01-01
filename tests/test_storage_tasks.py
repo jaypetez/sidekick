@@ -366,3 +366,69 @@ def test_two_connections_share_one_non_ascii_list(tmp_path):
     plain.execute("INSERT INTO task_lists (name) VALUES ('Plain')")
     assert plain.execute("PRAGMA integrity_check").fetchone() == ("ok",)
     plain.close()
+
+
+# -------------------------------------------------------------------
+# Blank and padded names
+# -------------------------------------------------------------------
+
+
+def _insert_list(store, name):
+    with store._tx() as conn:
+        return conn.execute("INSERT INTO task_lists (name) VALUES (?)", (name,)).lastrowid
+
+
+def _names(store):
+    return [entry["title"] for entry in store.list_task_lists({})]
+
+
+def test_padded_names_and_titles_match_and_are_stored_trimmed(store):
+    store.add_tasks({"list_name": " Groceries ", "items": [" milk "]})
+    store.add_tasks({"list_name": "groceries\t", "items": ["eggs"]})
+    assert _names(store) == ["Groceries"]
+    titles = [t["title"] for t in store.list_tasks({"list_name": "Groceries "})]
+    assert titles == ["milk", "eggs"]
+    args = {"list_name": "Groceries", "task_title": "milk "}
+    assert store.complete_task(args)["status"] == "completed"
+
+
+def test_blank_list_names_are_refused(store):
+    assert "blank" in store.add_tasks({"list_name": "  ", "items": ["milk"]})["error"]
+    with pytest.raises(ValueError, match="blank"):
+        store.get_or_create_task_list("")
+    assert _names(store) == []
+
+    store.add_tasks({"list_name": "Groceries", "items": ["milk"]})
+    assert "blank" in store.rename_task_list({"list_name": "Groceries", "new_name": " "})["error"]
+    assert _names(store) == ["Groceries"]
+
+
+def test_rename_trims_and_checks_the_trimmed_name(store):
+    store.add_tasks({"list_name": "Food", "items": ["milk"]})
+    store.add_tasks({"list_name": "Work", "items": ["email"]})
+    result = store.rename_task_list({"list_name": "Food", "new_name": " Groceries "})
+    assert result["new_name"] == "Groceries"
+    result = store.rename_task_list({"list_name": "Work", "new_name": "groceries "})
+    assert "already exists" in result["error"]
+    assert _names(store) == ["Groceries", "Work"]
+
+
+def test_existing_padded_and_blank_rows_stay_reachable(store):
+    plain, padded = _insert_list(store, "Groceries"), _insert_list(store, "Groceries ")
+    assert store.find_task_list("Groceries") == plain
+    assert store.find_task_list("Groceries ") == padded
+    assert store.find_task_list(" groceries") == plain
+    assert store.get_or_create_task_list(" groceries") == plain
+
+    alone = _insert_list(store, " Work ")
+    assert store.find_task_list("work") == alone
+    with store._tx() as conn:
+        conn.execute("INSERT INTO tasks (list_id, title) VALUES (?, ' email ')", (alone,))
+    assert "error" not in store.delete_task({"list_name": "Work", "task_title": "email"})
+    # Its own padding can be renamed away.
+    assert "error" not in store.rename_task_list({"list_name": "Work", "new_name": "Work"})
+
+    blank = _insert_list(store, "")
+    assert store.find_task_list("") == blank
+    assert "error" not in store.rename_task_list({"list_name": "", "new_name": "Misc"})
+    assert _names(store) == ["Groceries", "Groceries ", "Misc", "Work"]
