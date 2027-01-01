@@ -25,6 +25,7 @@ import re
 import stat
 import tempfile
 import time
+from collections.abc import Mapping
 from pathlib import Path
 from threading import RLock
 from typing import Any, Final
@@ -322,6 +323,21 @@ def set_builtin_paused(reminder_id: str, paused: bool) -> None:
         if ids:
             updated[_PAUSED_BUILTINS_KEY] = ",".join(sorted(ids))
         _commit(updated, persist=True)
+
+
+def update(changes: Mapping[str, str]) -> None:
+    """Apply a batch of changes in one write; an empty value removes the override.
+
+    All or nothing: a bad key or value, or a failed write, changes no setting.
+    """
+    for key, value in changes.items():
+        validate(key, value)
+    with _lock:
+        overlay = _load()
+        updated = {k: v for k, v in {**overlay, **changes}.items() if changes.get(k) != ""}
+        # The file can go missing under a running bot; then memory alone isn't saved.
+        if updated != overlay or (updated and not os.path.exists(current_path())):
+            _commit(updated, persist=True)
 
 
 def _commit(updated: dict[str, str], *, persist: bool) -> None:

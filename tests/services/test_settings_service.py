@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+import os
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -84,6 +85,34 @@ async def test_update_is_all_or_nothing():
     with pytest.raises(runtime_config.ConfigError):
         await settings_service.update({"CLAUDE_MODEL": "claude-x", "TIMEZONE": "Not/AZone"})
     assert runtime_config.get("CLAUDE_MODEL") != "claude-x"
+
+
+@pytest.mark.asyncio
+async def test_update_applies_nothing_when_the_write_fails(monkeypatch):
+    """Even a failure on a later write must not leave part of the batch in effect."""
+    runtime_config.set_value("CLAUDE_MODEL", "old")
+    real_replace = os.replace
+    writes: list[object] = []
+
+    def _first_write_only(src, dst):
+        writes.append(dst)
+        if len(writes) > 1:
+            raise OSError("No space left on device")
+        real_replace(src, dst)
+
+    monkeypatch.setattr("sidekick.runtime_config.os.replace", _first_write_only)
+    rebuild = AsyncMock()
+    monkeypatch.setattr("sidekick.services.llm.rebuild_client", rebuild)
+
+    await settings_service.update({"CLAUDE_MODEL": "a", "OLLAMA_MODEL": "b"}, agent=MagicMock())
+    assert len(writes) == 1  # one write for the whole batch
+    rebuild.reset_mock()
+
+    with pytest.raises(OSError, match="No space left"):
+        await settings_service.update({"CLAUDE_MODEL": "c", "OLLAMA_MODEL": "d"}, agent=MagicMock())
+    assert runtime_config.get("CLAUDE_MODEL") == "a"
+    assert runtime_config.get("OLLAMA_MODEL") == "b"
+    rebuild.assert_not_awaited()
 
 
 @pytest.mark.asyncio
