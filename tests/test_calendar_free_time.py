@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from zoneinfo import ZoneInfo
 
+import httpx
 import pytest
 
 from sidekick.calendar.chronary import MAX_FREE_WINDOWS, ChronaryProvider
@@ -61,6 +62,106 @@ def test_queries_whole_local_days_in_utc_at_finest_slot_size():
         end="2030-12-14T06:00:00Z",
         duration="15m",
     )
+
+
+def _all_day_client(tz, *, timed=(), rules=None, sources=None):
+    """Chronary with an all-day event on Wednesday 2030-12-11, queried for Tue-Thu.
+
+    Free slots follow its docs: the event is busy for the whole UTC day.
+    """
+    from chronary import NotFoundError
+
+    provider, client = _provider([])
+    provider.timezone = tz
+    events = [("2030-12-11T00:00:00+00:00", "2030-12-12T00:00:00+00:00", True)]
+    events += [(s, e, False) for s, e in timed]
+
+    def busy(t):
+        return any(datetime.fromisoformat(s) <= t < datetime.fromisoformat(e) for s, e, _ in events)
+
+    def availability(_calendar, *, start, end, duration):
+        slots = _quarter_hours(start, end)
+        return SimpleNamespace(
+            slots=[
+                SimpleNamespace(start=s, end=e)
+                for s, e in slots
+                if not busy(datetime.fromisoformat(s))
+            ],
+            availability_state="complete",
+            warnings=[],
+            sources=sources,
+        )
+
+    client.availability.get_calendar.side_effect = availability
+    client.events.list.return_value = [
+        SimpleNamespace(start_time=s, end_time=e, all_day=a, status="confirmed")
+        for s, e, a in events
+    ]
+    if rules is None:
+        client.calendars.get_availability_rules.side_effect = NotFoundError(
+            "no rules", response=httpx.Response(404, request=httpx.Request("GET", "http://x"))
+        )
+    else:
+        client.calendars.get_availability_rules.return_value = rules
+    return provider
+
+
+TUE_TO_THU = {"start_date": "2030-12-10", "end_date": "2030-12-12", "duration_minutes": 30}
+
+
+def _hours(result):
+    return [(w["start"][:16], w["end"][11:16]) for w in result["free"]]
+
+
+@pytest.mark.parametrize("tz", ["America/Los_Angeles", "Asia/Tokyo", "UTC"])
+def test_all_day_event_blocks_the_local_day(tz):
+    result = _all_day_client(tz).find_free_time(TUE_TO_THU)
+    assert _hours(result) == [("2030-12-10T08:00", "20:00"), ("2030-12-12T08:00", "20:00")]
+
+
+def test_time_given_back_next_to_an_all_day_event_leaves_out_other_events():
+    # Tuesday 17:00-18:00 in Los Angeles, inside the UTC day of the event.
+    provider = _all_day_client(
+        "America/Los_Angeles", timed=[("2030-12-11T01:00:00+00:00", "2030-12-11T02:00:00+00:00")]
+    )
+    assert _hours(provider.find_free_time(TUE_TO_THU)) == [
+        ("2030-12-10T08:00", "17:00"),
+        ("2030-12-10T18:00", "20:00"),
+        ("2030-12-12T08:00", "20:00"),
+    ]
+
+
+def test_availability_rules_keep_hidden_time_hidden():
+    """Buffers and working hours can't be worked out from events; stay on the safe side."""
+    rules = SimpleNamespace(buffer_before_minutes=15, buffer_after_minutes=0, working_hours=None)
+    provider = _all_day_client("America/Los_Angeles", rules=rules)
+    assert _hours(provider.find_free_time(TUE_TO_THU)) == [
+        ("2030-12-10T08:00", "16:00"),
+        ("2030-12-12T08:00", "20:00"),
+    ]
+
+
+def test_external_calendar_keeps_hidden_time_hidden():
+    """Its events may not be in Sidekick's list, so the time may really be busy."""
+    sources = SimpleNamespace(external="current", last_synced_at="2030-12-10T00:00:00Z")
+    provider = _all_day_client("America/Los_Angeles", sources=sources)
+    assert _hours(provider.find_free_time(TUE_TO_THU))[0] == ("2030-12-10T08:00", "16:00")
+
+
+def test_cancelled_all_day_event_blocks_nothing():
+    provider, client = _provider(
+        _quarter_hours("2030-12-12T14:00:00+00:00", "2030-12-13T02:00:00+00:00")
+    )
+    client.events.list.return_value = [
+        SimpleNamespace(
+            start_time="2030-12-12T00:00:00+00:00",
+            end_time="2030-12-13T00:00:00+00:00",
+            all_day=True,
+            status="cancelled",
+        )
+    ]
+    result = provider.find_free_time({"start_date": "2030-12-12"})
+    assert _hours(result) == [("2030-12-12T08:00", "20:00")]
 
 
 def test_adjacent_slots_merge_into_one_window_in_local_time():

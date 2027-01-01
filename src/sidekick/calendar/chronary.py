@@ -18,6 +18,7 @@ Known feature gaps vs Google Calendar:
   without data loss, and surface back on list/get.
 """
 
+import logging
 import os
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
@@ -26,6 +27,8 @@ from zoneinfo import ZoneInfo
 
 from .. import runtime_config, timefmt
 from .base import CalendarProvider, RecurringEventError
+
+logger = logging.getLogger(__name__)
 
 # list_events: default and hard cap on events returned, and the page size
 # requested from the API while following pages.
@@ -382,6 +385,12 @@ class ChronaryProvider(CalendarProvider):
             for s in (_attr(result, "slots") or [])
         )
 
+        # Time hidden by a connected external calendar isn't in our event list.
+        complete = (_attr(result, "availability_state") or "complete") == "complete" and not _attr(
+            _attr(result, "sources"), "last_synced_at"
+        )
+        slots = self._move_all_day_events(slots, range_start, range_end, tz, complete=complete)
+
         # Compare and subtract in UTC: Python does arithmetic between two times
         # in the same zone by wall clock, which is an hour off across a DST change.
         not_before = max(range_start.astimezone(UTC), _now(tz).astimezone(UTC))
@@ -414,6 +423,74 @@ class ChronaryProvider(CalendarProvider):
                 str(_attr(w, "message", w)) for w in (_attr(result, "warnings") or [])
             ]
         return answer
+
+    def _move_all_day_events(
+        self,
+        free: list[tuple[datetime, datetime]],
+        range_start: datetime,
+        range_end: datetime,
+        tz: ZoneInfo,
+        *,
+        complete: bool,
+    ) -> list[tuple[datetime, datetime]]:
+        """Make all-day events block their day in ``tz`` instead of the UTC day.
+
+        Chronary counts an all-day event as busy from midnight to midnight UTC.
+        In Los Angeles that leaves the last 7-8 hours of the day off free and
+        takes the same hours from the day before.
+        """
+        events = self._events_where(
+            lambda e: _attr(e, "status") != "cancelled",
+            start_after=range_start - timedelta(days=ONGOING_LOOKBACK_DAYS),
+            start_before=range_end,
+        )
+        all_day: list[tuple[datetime, datetime]] = []
+        timed: list[tuple[datetime, datetime]] = []
+        for event in events:
+            try:
+                span = (
+                    _parse_instant(_attr(event, "start_time")),
+                    _parse_instant(_attr(event, "end_time")),
+                )
+            except ValueError:
+                complete = False  # busy at a time we can't tell: give nothing back
+                continue
+            (all_day if _attr(event, "all_day", False) else timed).append(span)
+        if not all_day:
+            return free
+
+        window = (range_start.astimezone(UTC), range_end.astimezone(UTC))
+        if complete and self._free_time_is_events_only():
+            hidden = [
+                (max(start, window[0]), min(end, window[1]))
+                for start, end in all_day
+                if start < window[1] and end > window[0]
+            ]
+            free = _merge(sorted(free + _subtract(hidden, timed)))
+        return _subtract(
+            free, [(_local_midnight(s, tz), _local_midnight(e, tz)) for s, e in all_day]
+        )
+
+    def _free_time_is_events_only(self) -> bool:
+        """True if nothing but the calendar's own events makes time busy.
+
+        Buffers and working hours also do, so with those set the time that an
+        all-day event wrongly hides can't be worked out from the events.
+        """
+        from chronary import ChronaryError, NotFoundError
+
+        try:
+            rules = self.client.calendars.get_availability_rules(self.calendar_id)
+        except NotFoundError:
+            return True  # no rules set
+        except ChronaryError as exc:
+            logger.warning("Could not read the calendar's availability rules: %s", exc)
+            return False
+        return not (
+            _attr(rules, "buffer_before_minutes")
+            or _attr(rules, "buffer_after_minutes")
+            or _attr(rules, "working_hours")
+        )
 
 
 def _are_dates(times: list[str]) -> bool:
@@ -581,6 +658,26 @@ def _merge(slots: list[tuple[datetime, datetime]]) -> list[tuple[datetime, datet
         else:
             merged.append((start, end))
     return merged
+
+
+def _local_midnight(utc_midnight: datetime, tz: ZoneInfo) -> datetime:
+    """Midnight in ``tz`` on the date of an all-day event's UTC bound, as UTC."""
+    day = utc_midnight.date()
+    return datetime(day.year, day.month, day.day, tzinfo=tz).astimezone(UTC)
+
+
+def _subtract(
+    windows: list[tuple[datetime, datetime]], busy: list[tuple[datetime, datetime]]
+) -> list[tuple[datetime, datetime]]:
+    """The parts of ``windows`` that no ``busy`` span covers."""
+    for busy_start, busy_end in busy:
+        windows = [
+            piece
+            for start, end in windows
+            for piece in ((start, min(end, busy_start)), (max(start, busy_end), end))
+            if piece[0] < piece[1]
+        ]
+    return windows
 
 
 def _clip_to_hours(
