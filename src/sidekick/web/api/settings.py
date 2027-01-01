@@ -77,10 +77,7 @@ async def update(request: web.Request) -> web.Response:
 
 
 async def test_llm(request: web.Request) -> web.Response:
-    agent = _agent_or_none(request)
-    if agent is None:
-        return error("agent_unavailable", "agent not ready", status=503)
-    result = await llm_service.probe(agent)
+    result = await llm_service.probe()
     if not result.get("ok"):
         return error("probe_failed", str(result.get("error") or "unknown error"), status=502)
     return ok(result)

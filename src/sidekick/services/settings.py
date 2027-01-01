@@ -76,7 +76,9 @@ async def update(
     as shown, with its credentials masked, is left as it is and not listed in
     ``applied``.
 
-    Returns ``{"applied": [...], "llm_reloaded": bool, "restart_required": [...]}``.
+    Returns ``{"applied": [...], "llm_reloaded": bool, "llm_error": str | None,
+    "restart_required": [...]}``. ``llm_error`` is set when the change was
+    saved but no LLM client could be built from it.
     """
     changes = {k: v for k, v in changes.items() if not runtime_config.is_masked_current(k, v)}
     for key, value in changes.items():
@@ -91,10 +93,12 @@ async def update(
         applied.append(key)
 
     llm_reloaded = False
+    llm_error: str | None = None
     if agent is not None and _LLM_AFFECTING_KEYS & changes.keys():
         from . import llm as llm_service
 
-        llm_reloaded = await llm_service.rebuild_client(agent)
+        llm_error = await llm_service.rebuild_client(agent)
+        llm_reloaded = llm_error is None
 
     restart_required = sorted(runtime_config.RESTART_REQUIRED_KEYS & changes.keys())
     # Even if a value is the same as before: an earlier save may have failed
@@ -109,6 +113,7 @@ async def update(
     return {
         "applied": applied,
         "llm_reloaded": llm_reloaded,
+        "llm_error": llm_error,
         "restart_required": restart_required,
     }
 
