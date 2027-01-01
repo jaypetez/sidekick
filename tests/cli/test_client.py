@@ -190,6 +190,31 @@ def test_csrf_fetch_failure_is_cli_error(monkeypatch):
     client.close()
 
 
+@pytest.mark.parametrize("url", ["http://host:80x", "http://me:hunter2@host:80x"])
+def test_malformed_address_is_a_short_error(monkeypatch, capsys, url):
+    from sidekick.cli.main import main
+
+    monkeypatch.setenv("SIDEKICK_API_URL", url)
+    assert main(["tasks", "list"]) == 1
+    err = capsys.readouterr().err
+    assert "not a valid address" in err
+    assert "hunter2" not in err
+
+
+@pytest.mark.parametrize(
+    "answer", [{"text": "<html>router login</html>"}, {"json": {}}, {"json": ["x"]}]
+)
+def test_other_web_server_is_a_cli_error(answer):
+    client = ApiClient(base_url="http://test", token="")
+    client._client.close()
+    client._client = httpx.Client(
+        base_url="http://test",
+        transport=httpx.MockTransport(lambda _request: httpx.Response(200, **answer)),
+    )
+    with pytest.raises(CliError, match="doesn't answer like Sidekick"):
+        client.post("/api/tasks/L/items", json_body={"titles": ["x"]})
+
+
 def test_errors_mask_credentials_in_the_base_url():
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/down":

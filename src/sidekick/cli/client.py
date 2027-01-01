@@ -83,7 +83,15 @@ class ApiClient:
         # /_csrf instead; the client's cookie jar carries the session cookie.
         self._token = token if token is not None else default_token()
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
-        self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
+        try:
+            self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
+        except httpx.InvalidURL:
+            # Not chained or quoted: the error can repeat part of a password.
+            raise CliError(
+                "invalid_url",
+                f"not a valid address: {mask_url_credentials(self.base_url)} "
+                "(check SIDEKICK_API_URL or --base-url)",
+            ) from None
         self._csrf: str | None = None
 
     def close(self) -> None:
@@ -100,7 +108,15 @@ class ApiClient:
                     "(set SIDEKICK_API_TOKEN if the dashboard requires auth)",
                     status=response.status_code,
                 )
-            self._csrf = str(response.json()["csrf"])
+            try:
+                self._csrf = str(response.json()["csrf"])
+            except (ValueError, KeyError, TypeError) as exc:
+                raise CliError(
+                    "invalid_response",
+                    f"{mask_url_credentials(self.base_url)} doesn't answer like Sidekick "
+                    "(check SIDEKICK_API_URL or --base-url)",
+                    status=response.status_code,
+                ) from exc
         return self._csrf
 
     def __enter__(self) -> ApiClient:
