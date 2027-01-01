@@ -176,6 +176,37 @@ def test_update_builtin_cron_job_changes_time(scheduler):
     assert (fields["hour"], fields["minute"]) == ("7", "45")
 
 
+@pytest.mark.parametrize("change", [{"day_of_week": "mon-fri"}, {"message": "Rise and shine"}])
+def test_update_builtin_rejects_unsupported_changes(scheduler, change):
+    """Regression: these were dropped and still reported as "updated"."""
+    from apscheduler.triggers.cron import CronTrigger
+
+    job = scheduler.add_job(lambda: None, CronTrigger(hour=7, minute=30), id="morning_summary")
+    before = str(job.trigger)
+    with pytest.raises(ValueError, match="can't be changed"):
+        # The valid part of the request must not be half-applied either.
+        reminders.update_reminder(
+            scheduler, MagicMock(), "morning_summary", hour=6, enabled=False, **change
+        )
+    job = scheduler.get_job("morning_summary")
+    assert str(job.trigger) == before
+    assert job.next_run_time is not None
+
+
+def test_weekly_reminder_can_go_back_to_daily(tmp_reminders_file, scheduler):
+    """The tool schema tells the model to use 'mon-sun' for this."""
+    from datetime import datetime, timedelta
+
+    created = reminders.add_reminder(
+        scheduler, MagicMock(), "standup", 9, 30, chat_id=1, day_of_week="mon"
+    )
+    reminders.update_reminder(scheduler, MagicMock(), created["id"], day_of_week="mon-sun")
+    trigger = scheduler.get_job(created["id"]).trigger
+    first = trigger.get_next_fire_time(None, datetime.now(trigger.timezone))
+    second = trigger.get_next_fire_time(first, first)
+    assert second.date() - first.date() == timedelta(days=1)
+
+
 # --- remove ------------------------------------------------------------------------
 
 

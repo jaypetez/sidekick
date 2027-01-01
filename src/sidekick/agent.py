@@ -187,7 +187,7 @@ REMINDER_TOOL_DEFS = [
     },
     {
         "name": "update_reminder",
-        "description": "Update an existing reminder's schedule, message, or enabled status. Works on built-in reminders too (morning_summary, pre_event_check).",
+        "description": "Update an existing reminder's schedule, message, or enabled status. Built-in reminders (morning_summary, pre_event_check) can be enabled or disabled, and morning_summary's hour/minute changed; their message and days can't be.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -198,7 +198,11 @@ REMINDER_TOOL_DEFS = [
                 "message": {"type": "string"},
                 "hour": {"type": "integer"},
                 "minute": {"type": "integer"},
-                "day_of_week": {"type": "string"},
+                "day_of_week": {
+                    "type": "string",
+                    "description": "Days to send (e.g. 'mon,wed,fri'). Use 'mon-sun' to go back "
+                    "to every day.",
+                },
                 "run_at": {
                     "type": "string",
                     "description": "Reschedule as a one-time reminder at this local "
