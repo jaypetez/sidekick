@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import logging
+from pathlib import Path
 
 import pytest
 
-from sidekick.logging_setup import install_redaction_filter, safe_repr
+import sidekick
+from sidekick.logging_setup import install_redaction_filter, redact_error, safe_repr
 
 
 @pytest.fixture
@@ -40,6 +43,28 @@ def test_filter_redacts_token_in_arg(
     blob = caplog.text
     assert "abc.def.ghi" not in blob
     assert "[REDACTED]" in blob
+
+
+def test_own_messages_are_not_garbled() -> None:
+    """``TOKEN not set`` is logged as ``TOKEN [REDACTED] set``, the opposite.
+
+    Reword a message that fails here: put a comma, a full stop or a bracket
+    after the setting's name. Don't loosen the filter.
+    """
+    garbled = []
+    for path in Path(sidekick.__file__).parent.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "logger"
+                and node.args
+                and isinstance(node.args[0], ast.Constant)
+                and "[REDACTED]" in redact_error(Exception(node.args[0].value))
+            ):
+                garbled.append(f"{path.name}:{node.lineno}: {node.args[0].value}")
+    assert garbled == []
 
 
 def test_install_is_idempotent() -> None:
