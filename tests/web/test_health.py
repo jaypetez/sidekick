@@ -30,6 +30,15 @@ async def test_health_reports_mcp_down(client, bot_data):
 
 
 @pytest.mark.asyncio
+async def test_health_reports_mcp_down_while_it_is_being_restarted(client, bot_data):
+    """The supervising task is alive then, but tool calls fail."""
+    bot_data["mcp_session"].connected = False
+    resp = await client.get("/health")
+    payload = await resp.json()
+    assert payload["mcp"] is False
+
+
+@pytest.mark.asyncio
 async def test_health_counts_active_reminders(client, bot_data):
     bot_data["scheduler"].get_jobs.return_value = [object(), object(), object()]
     resp = await client.get("/health")

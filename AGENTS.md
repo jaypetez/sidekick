@@ -45,7 +45,7 @@ One asyncio event loop in the main process runs the chat surfaces, the scheduler
 
 - **Telegram** (`bot.py`) — python-telegram-bot v22 `Application`, inline in `bot.py` (not yet behind the `ChatPlatform` ABC). Entry point `sidekick.bot:main`; without a token, `main()` runs `_run_web_only()` instead.
 - **Slack** (`platforms/slack.py`) — slack-bolt async + socket mode, started only when **both** `SLACK_BOT_TOKEN` and `SLACK_APP_TOKEN` are set (`util.slack_configured()`).
-- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 16 tools (5 calendar, 8 task, 3 memory) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`.
+- **MCP subprocess** (`mcp_server.py`) — spawned over stdio as `python -m sidekick.mcp_server` (never by script path: `src/sidekick/calendar/` would shadow the stdlib `calendar`). Exposes 16 tools (5 calendar, 8 task, 3 memory) and dispatches to the concrete providers. Its env is scoped by `bot.py::_build_mcp_env()`. If it dies, `bot.py::_run_mcp_subprocess()` logs it and starts another with backoff (1 s, doubling to 60 s). The agent and the reminder jobs hold one `mcp_client.McpConnection` that survives restarts, so never hand them a raw `ClientSession`. Meanwhile tool calls fail and health reports `mcp: false`.
 - **Web app** (`web/`) — aiohttp, default `127.0.0.1:8080`. Shares the live scheduler, agent and MCP session by reference via `bot_data`, but builds **its own** `SQLiteTaskStore` and `ChronaryProvider` (don't reach into the subprocess's state).
 
 ### Startup (`bot.py::_bootstrap_services`)
@@ -71,7 +71,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 `agent.py` runs the tool-use loop and routes each call:
 
-- **MCP tools** (calendar + tasks) → `ClientSession.call_tool()` on the subprocess.
+- **MCP tools** (calendar + tasks) → `McpConnection.call_tool()` (`mcp_client.py`), which forwards to the subprocess.
 - **Local reminder tools** (`list_reminders`, `add_reminder`, `update_reminder`, `remove_reminder`) → handled in-process via `reminders.py`, because they need the parent's APScheduler. A new local tool must be added to **both** `LOCAL_REMINDER_TOOLS` (routing) and `REMINDER_TOOL_DEFS` (schema).
 
 `DESTRUCTIVE_TOOLS` in `agent.py` names the tools that get logged at INFO for auditing — keep it in sync with real tool names.

@@ -38,6 +38,7 @@ async def status(
     scheduler = bot_data.get("scheduler")
     agent = bot_data.get("agent")
     mcp_task = bot_data.get("mcp_task")
+    mcp_connection = bot_data.get("mcp_session")
 
     reminder_count = 0
     if scheduler is not None:
@@ -46,7 +47,10 @@ async def status(
 
     result: dict[str, Any] = {
         "scheduler": bool(scheduler and getattr(scheduler, "running", False)),
-        "mcp": bool(mcp_task and not mcp_task.done()),
+        # The task outlives the subprocess (it restarts it), so ask the connection.
+        "mcp": bool(
+            mcp_task and not mcp_task.done() and mcp_connection and mcp_connection.connected
+        ),
         "reminders": reminder_count,
         "tools": len(agent.tools) if agent is not None else 0,
     }

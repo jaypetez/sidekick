@@ -26,9 +26,11 @@ import sys
 from datetime import UTC, datetime
 from typing import Any, TypeAlias
 
+import anyio
 from dotenv import load_dotenv
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+from mcp.shared.message import SessionMessage
 from telegram import Bot, Update
 from telegram.constants import ChatAction
 from telegram.error import TelegramError
@@ -61,6 +63,7 @@ from .logging_setup import (  # noqa: E402
     install_redacting_excepthook,
     install_redaction_filter,
 )
+from .mcp_client import McpConnection  # noqa: E402
 from .platforms.base import IncomingMessage  # noqa: E402
 from .ratelimit import get_default_limiter  # noqa: E402
 from .reminders import load_custom_reminders, setup_scheduler  # noqa: E402
@@ -69,6 +72,13 @@ from .util import slack_configured, watch_task, web_bind  # noqa: E402
 from .web import make_app as make_web_app  # noqa: E402
 
 TELEGRAM_ALLOWED_ENV = "TELEGRAM_ALLOWED_USER_IDS"
+
+MCP_STARTUP_TIMEOUT_SECONDS = 15.0
+# Delay before restarting a dead MCP subprocess. Doubles on each failure, and
+# starts over once a subprocess has stayed up for MCP_STABLE_SECONDS.
+MCP_RESTART_DELAY_SECONDS = 1.0
+MCP_RESTART_MAX_DELAY_SECONDS = 60.0
+MCP_STABLE_SECONDS = 60.0
 
 
 def _telegram_allowlist() -> frozenset[int]:
@@ -299,18 +309,97 @@ async def _run_mcp_subprocess(
     shutdown_event: asyncio.Event,
     bot_data: dict[str, Any],
 ) -> None:
-    """Keep the MCP subprocess alive for the bot's lifetime.
+    """Keep an MCP subprocess running for the bot's lifetime, restarting it if it dies.
 
-    Runs as a background task. stdio_client's anyio cancel scope must
-    be entered and exited within the same task, so we hold it open here
-    and signal readiness via session_ready.
+    Runs as a background task. ``bot_data["mcp_session"]`` is one
+    ``McpConnection`` that outlives every restart. A failure before the first
+    subprocess is ready is raised, so a broken install fails at startup.
     """
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            bot_data["mcp_session"] = session
-            session_ready.set()
-            await shutdown_event.wait()
+    connection = McpConnection()
+    bot_data["mcp_session"] = connection
+    loop = asyncio.get_running_loop()
+    delay = MCP_RESTART_DELAY_SECONDS
+
+    while True:
+        started = loop.time()
+        error: Exception | None = None
+        try:
+            await _serve_mcp_session(params, connection, session_ready, shutdown_event)
+        except Exception as exc:
+            if not session_ready.is_set():
+                raise
+            error = exc
+        if shutdown_event.is_set():
+            return
+
+        if loop.time() - started >= MCP_STABLE_SECONDS:
+            delay = MCP_RESTART_DELAY_SECONDS
+        logger.error(
+            "MCP subprocess is down; calendar, task and memory tools are unavailable. "
+            "Restarting in %.0fs",
+            delay,
+            exc_info=error,
+        )
+        try:
+            await asyncio.wait_for(shutdown_event.wait(), timeout=delay)
+            return
+        except TimeoutError:
+            delay = min(delay * 2, MCP_RESTART_MAX_DELAY_SECONDS)
+
+
+async def _serve_mcp_session(
+    params: StdioServerParameters,
+    connection: McpConnection,
+    session_ready: asyncio.Event,
+    shutdown_event: asyncio.Event,
+) -> None:
+    """Run one MCP subprocess until it exits or shutdown is requested.
+
+    stdio_client's anyio cancel scope must be entered and exited within the
+    same task, so we hold it open here.
+    """
+    async with stdio_client(params) as (from_child, to_child):
+        # ClientSession doesn't report that the child closed its stdout, so
+        # pass its messages through a stream whose end we can see.
+        relay_in, relay_out = anyio.create_memory_object_stream[SessionMessage | Exception](0)
+
+        async def relay() -> None:
+            try:
+                async with relay_in:
+                    async for message in from_child:
+                        await relay_in.send(message)
+            except (anyio.BrokenResourceError, anyio.ClosedResourceError):
+                pass  # The session is already closing.
+
+        async def start(session: ClientSession) -> None:
+            async with asyncio.timeout(MCP_STARTUP_TIMEOUT_SECONDS):
+                await session.initialize()
+                # Fills the SDK's tool cache. Otherwise call_tool() may list the
+                # tools after a call has run, and McpConnection would take a
+                # failure of that for a call that was never sent.
+                await session.list_tools()
+
+        child_gone = asyncio.create_task(relay())
+        shutdown = asyncio.create_task(shutdown_event.wait())
+        starting: asyncio.Task[None] | None = None
+        try:
+            async with ClientSession(relay_out, to_child) as session:
+                starting = asyncio.create_task(start(session))
+                await asyncio.wait({starting, shutdown}, return_when=asyncio.FIRST_COMPLETED)
+                if not starting.done():
+                    return  # Shutdown requested; don't wait for a slow or stuck start.
+                starting.result()
+                connection.attach(session)
+                if session_ready.is_set():
+                    logger.info("MCP subprocess restarted")
+                session_ready.set()
+                await asyncio.wait({child_gone, shutdown}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            connection.detach()
+            if starting is not None:
+                starting.cancel()
+            child_gone.cancel()
+            shutdown.cancel()
 
 
 async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None:
@@ -354,7 +443,7 @@ async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None
     # be set — bound the wait so we surface the underlying error instead of
     # hanging the whole bot.
     try:
-        await asyncio.wait_for(session_ready.wait(), timeout=15.0)
+        await asyncio.wait_for(session_ready.wait(), timeout=MCP_STARTUP_TIMEOUT_SECONDS)
     except TimeoutError as wait_err:
         if mcp_task.done():
             exc = mcp_task.exception()

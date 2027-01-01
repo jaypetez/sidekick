@@ -32,10 +32,10 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 from apscheduler.triggers.interval import IntervalTrigger
-from mcp import ClientSession
 from telegram import Bot
 
 from . import paths, runtime_config, timefmt
+from .mcp_client import McpConnection
 from .telegram_format import escape_v2, send_markdown_v2, send_safe
 
 if TYPE_CHECKING:
@@ -62,7 +62,7 @@ def _pre_event_polling() -> bool:
     return _pre_event_minutes() > 0 and runtime_config.pre_event_source() == "poll"
 
 
-def setup_scheduler(bot: Bot | None, mcp_session: ClientSession) -> AsyncIOScheduler:
+def setup_scheduler(bot: Bot | None, mcp_session: McpConnection) -> AsyncIOScheduler:
     """Create, configure, and start the scheduler. Returns the running scheduler.
 
     ``bot`` may be ``None`` in web-only mode (no Telegram). In that case the
@@ -870,7 +870,7 @@ MCP_CALL_TIMEOUT_SECONDS = 30
 
 
 async def _list_events_today(
-    mcp_session: ClientSession, today: str, **extra: Any
+    mcp_session: McpConnection, today: str, **extra: Any
 ) -> list[dict[str, Any]]:
     result = await asyncio.wait_for(
         mcp_session.call_tool("list_events", {"start_date": today, "end_date": today, **extra}),
@@ -879,7 +879,7 @@ async def _list_events_today(
     return _events_from_tool_result(result.content)
 
 
-async def send_morning_summary(bot: Bot, mcp_session: ClientSession, chat_id: str) -> None:
+async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: str) -> None:
     """Fetch today's events and send a morning briefing."""
     tz = runtime_config.timezone_name()
     today = datetime.now(ZoneInfo(tz)).date().isoformat()
@@ -913,7 +913,7 @@ _reminded_events: dict[str, datetime] = {}
 
 
 async def send_pre_event_reminders(
-    bot: Bot, mcp_session: ClientSession, chat_id: str, minutes_before: int
+    bot: Bot, mcp_session: McpConnection, chat_id: str, minutes_before: int
 ) -> None:
     """Check for events starting within `minutes_before` minutes and notify once."""
     tz_name = runtime_config.timezone_name()
