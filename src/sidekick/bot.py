@@ -21,6 +21,7 @@ Run:
 import asyncio
 import logging
 import os
+import signal
 import sys
 from datetime import UTC, datetime
 from typing import Any, TypeAlias
@@ -449,6 +450,12 @@ async def post_shutdown(application: AppT) -> None:
     await _shutdown_services(application.bot_data)
 
 
+# How long shutdown waits for web requests in progress. aiohttp applies it twice
+# (to finish, then to react to being cancelled), and stopping the MCP subprocess
+# can take about 4 s more. `docker stop` kills us after 10 s in total.
+WEB_SHUTDOWN_TIMEOUT_SECONDS = 2.0
+
+
 async def _run_web(bot_data: dict[str, Any]) -> None:
     """Run the in-process admin dashboard + chat UI.
 
@@ -504,7 +511,7 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
         calendar_provider=calendar_provider,
         memory_store=SQLiteMemoryStore(),
     )
-    runner = aiohttp_web.AppRunner(app)
+    runner = aiohttp_web.AppRunner(app, shutdown_timeout=WEB_SHUTDOWN_TIMEOUT_SECONDS)
     await runner.setup()
     bot_data["web_runner"] = runner
 
@@ -565,13 +572,35 @@ async def _run_slack(bot_data: dict[str, Any], agent: SidekickAgent) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _cancel_on_sigterm() -> None:
+    """Make SIGTERM cancel the current task, as ``asyncio.run`` does for SIGINT.
+
+    With no handler, SIGTERM (``docker stop``, systemd) is ignored when we are
+    PID 1 and kills the process without any cleanup otherwise. PTB installs its
+    own handlers in Telegram mode.
+    """
+    task = asyncio.current_task()
+    assert task is not None
+
+    def _on_sigterm() -> None:
+        # A repeated signal must not interrupt the shutdown already under way.
+        if not task.cancelling():
+            task.cancel()
+
+    try:
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, _on_sigterm)
+    except NotImplementedError:
+        pass  # Windows event loops don't support signal handlers.
+
+
 async def _run_web_only() -> None:
     """Run Sidekick without Telegram. The web UI is the only chat surface."""
+    _cancel_on_sigterm()
     bot_data: dict[str, Any] = {}
     try:
         await _bootstrap_services(bot_data, bot=None)
-        # Block forever — services run as background tasks. Ctrl-C raises
-        # KeyboardInterrupt into asyncio.run() which surfaces as CancelledError.
+        # Block forever — services run as background tasks. Ctrl-C and SIGTERM
+        # both cancel this task, which surfaces as CancelledError.
         await asyncio.Event().wait()
     except asyncio.CancelledError:
         logger.info("Shutdown requested")
