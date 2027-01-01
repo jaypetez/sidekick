@@ -92,6 +92,27 @@ async def test_channel_allowlist_blocks_other_channels(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
+async def test_denied_user_in_other_channel_gets_no_reply(monkeypatch):
+    """Channels off the allowlist are ignored silently, whoever is posting."""
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    monkeypatch.setenv("SLACK_ALLOWED_CHANNELS", "C_GOOD")
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    default = AsyncMock(return_value="never")
+    p.register_default_handler(default)
+    say = AsyncMock()
+
+    await on_message({"text": "hi", "channel": "C_BAD", "user": "U999"}, say)
+    say.assert_not_awaited()
+
+    # In an allowed channel the same user still gets the denial reply.
+    await on_message({"text": "hi", "channel": "C_GOOD", "user": "U999"}, say)
+    say.assert_awaited_once()
+    assert "allowlist" in say.await_args.kwargs["text"].lower()
+    default.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_channel_allowlist_permits_listed_channel(monkeypatch):
     monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
     monkeypatch.setenv("SLACK_ALLOWED_CHANNELS", "C_GOOD")
