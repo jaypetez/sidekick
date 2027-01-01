@@ -41,3 +41,16 @@ def test_format_event_span_same_day_next_day_and_all_day():
         == "Thu Nov 19 (all day)"
     )
     assert timefmt.format_event_span("garbage", None, LA) == "garbage"
+
+
+def test_format_event_span_multi_day_all_day():
+    """The end is exclusive: Nov 19 to Nov 22 covers the 19th, 20th and 21st."""
+    span = timefmt.format_event_span
+    assert (
+        span("2026-11-19T00:00:00Z", "2026-11-22T00:00:00Z", LA, all_day=True)
+        == "Thu Nov 19 - Sat Nov 21 (all day)"
+    )
+    assert span("2026-11-30", "2026-12-02", LA) == "Mon Nov 30 - Tue Dec 01 (all day)"
+    # One day long, or an end that makes no sense: just the start.
+    for end in ("2026-11-20T00:00:00Z", "2026-11-19T00:00:00Z", "garbage"):
+        assert span("2026-11-19T00:00:00Z", end, LA, all_day=True) == "Thu Nov 19 (all day)"
