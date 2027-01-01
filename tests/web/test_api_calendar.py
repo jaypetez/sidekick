@@ -111,3 +111,38 @@ async def test_provider_errors_are_redacted(cal_client, calendar_provider, metho
     assert resp.status == 502
     message = (await resp.json())["error"]["message"]
     assert message == "rejected: Bearer [REDACTED]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"location": ""},
+        {"description": ""},
+        {"summary": "New", "location": ""},
+    ],
+)
+async def test_update_event_empty_string_clears_the_field(cal_client, calendar_provider, body):
+    resp = await cal_client.patch("/api/events/evt_1", json=body)
+    assert resp.status == 200
+    calendar_provider.update_event.assert_called_once_with({"event_id": "evt_1", **body})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"colour": "red"},  # unknown
+        {"location": None},  # neither "clear" nor "leave alone" is certain
+        {"location": 5},
+        {"start_datetime": ""},
+        {"summary": "  "},
+    ],
+)
+async def test_update_event_rejects_bad_fields_without_updating(cal_client, calendar_provider, bad):
+    resp = await cal_client.patch("/api/events/evt_1", json={"description": "ok", **bad})
+    assert resp.status == 400
+    error = (await resp.json())["error"]
+    assert error["code"] == "invalid_field"
+    assert next(iter(bad)) in error["message"]
+    calendar_provider.update_event.assert_not_called()
