@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -48,6 +49,18 @@ def default_token() -> str | None:
     """Bearer token for the API: ``SIDEKICK_API_TOKEN``, else the server's own token."""
     token = os.environ.get("SIDEKICK_API_TOKEN") or os.environ.get("SIDEKICK_WEB_AUTH_TOKEN")
     return token.strip() or None if token else None
+
+
+def path_segment(value: str) -> str:
+    """Encode ``value`` so it stays one segment of a URL path.
+
+    Slashes must not split it. "." and ".." are refused, because a proxy may
+    resolve them as relative segments even when encoded. Either would address a
+    different list or item.
+    """
+    if value in {".", ".."}:
+        raise CliError("invalid_name", f'"{value}" can\'t be used as a name or id here')
+    return quote(value, safe="")
 
 
 class ApiClient:
