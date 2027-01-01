@@ -1,0 +1,92 @@
+"""Tests for scripts/scan_secrets.py. Every secret here is fake."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "scan_secrets.py"
+FAKE = "fake-token-0123456789"
+
+
+@pytest.fixture
+def scanner():
+    spec = importlib.util.spec_from_file_location("scan_secrets", SCRIPT)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def scan(scanner, tmp_path, monkeypatch, capsys):
+    """Commit ``leaked`` to a throwaway repo, then scan it for the env file's values."""
+
+    def _scan(env_text: str, leaked: str) -> tuple[int, str]:
+        repo = tmp_path / "repo"
+        repo.mkdir()
+        monkeypatch.chdir(repo)
+        (repo / "notes.txt").write_text(f"text {leaked} text\n", encoding="utf-8")
+        for args in (
+            ["init", "-q"],
+            ["add", "notes.txt"],
+            ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "x"],
+        ):
+            subprocess.run(["git", *args], check=True)
+        env_file = tmp_path / "test.env"
+        env_file.write_text(env_text, encoding="utf-8")
+        problems = scanner.known_value_scan([env_file])
+        out = capsys.readouterr().out
+        assert leaked not in out
+        return problems, out
+
+    return _scan
+
+
+ENV_LINES = [
+    f"NAME={FAKE}",
+    f"NAME={FAKE}  # note",
+    f"NAME='{FAKE}' # note",
+    f'export NAME="{FAKE}"  # it\'s a "note"',
+    f'NAME="{FAKE}',  # python-dotenv rejects the line; the secret is still one
+]
+
+
+@pytest.mark.parametrize("line", ENV_LINES)
+@pytest.mark.parametrize("with_dotenv", [True, False])
+def test_leak_is_found(scan, scanner, monkeypatch, line, with_dotenv):
+    if not with_dotenv:
+        monkeypatch.setattr(scanner, "dotenv_values", None)
+    problems, out = scan(line + "\n", FAKE)
+    assert problems == 1
+    assert "test.env:NAME" in out
+    assert "notes.txt" in out
+
+
+@pytest.mark.parametrize("leaked", [r"fake\"token-0123456789", 'fake"token-0123456789'])
+def test_escaped_value_is_found_as_written_and_as_loaded(scan, leaked):
+    problems, _ = scan(r'NAME="fake\"token-0123456789"' + "\n", leaked)
+    assert problems == 1
+
+
+def test_value_spanning_lines_is_matched_as_a_whole(scan):
+    problems, _ = scan('NAME="first-line-0123\nsecond-line-0123\n"\n', "second-line-0123")
+    assert problems == 0
+
+
+def test_leaked_value_spanning_lines_is_found(scan):
+    problems, _ = scan(
+        'NAME="first-line-0123\nsecond-line-0123"\n', "first-line-0123\nsecond-line-0123"
+    )
+    assert problems == 1
+
+
+@pytest.mark.parametrize("with_dotenv", [True, False])
+def test_comment_after_an_empty_value_is_not_a_secret(scan, scanner, monkeypatch, with_dotenv):
+    if not with_dotenv:
+        monkeypatch.setattr(scanner, "dotenv_values", None)
+    problems, _ = scan("NAME=   # get this from the console\n", "# get this from the console")
+    assert problems == 0

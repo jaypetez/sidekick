@@ -30,6 +30,9 @@ scp scripts/scan_secrets.py <host>:/tmp/ && ssh <host> 'cd <repo> && \
   python3 /tmp/scan_secrets.py --env .env --env <tunnel.env>; rm /tmp/scan_secrets.py'
 ```
 
+Env values are read with python-dotenv, like the bot does. A plain `python3` without it
+still works, except that values spanning several lines are not checked.
+
 If gitleaks is missing the pattern pass is skipped. Install it
 (`go install github.com/zricethezav/gitleaks/v8@latest`, or a release binary) on at least
 the machine you scan from.
