@@ -43,7 +43,8 @@ async def status(
     reminder_count = 0
     if scheduler is not None:
         jobs = await run_sync(scheduler.get_jobs)
-        reminder_count = len(jobs)
+        # Paused jobs have no next run. The polling job also has none in webhook mode.
+        reminder_count = sum(getattr(job, "next_run_time", True) is not None for job in jobs)
 
     result: dict[str, Any] = {
         "scheduler": bool(scheduler and getattr(scheduler, "running", False)),

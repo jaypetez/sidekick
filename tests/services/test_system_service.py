@@ -57,6 +57,16 @@ async def test_status_counts_and_flags():
 
 
 @pytest.mark.asyncio
+async def test_status_counts_only_reminders_that_will_fire():
+    data = _bot_data()
+    data["scheduler"].get_jobs.return_value = [
+        MagicMock(next_run_time=datetime.now(UTC)),
+        MagicMock(next_run_time=None),
+    ]
+    assert (await system.status(data))["reminders"] == 1
+
+
+@pytest.mark.asyncio
 async def test_status_with_nothing_running():
     result = await system.status({})
     assert result == {
