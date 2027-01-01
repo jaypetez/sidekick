@@ -77,7 +77,10 @@ def _complete(client: ApiClient, args: argparse.Namespace) -> None:
 
 
 def _delete(client: ApiClient, args: argparse.Namespace) -> None:
-    if args.item:
+    if args.item is not None:
+        # An unset shell variable (--item "$ITEM") must not delete the whole list.
+        if not args.item.strip():
+            raise SystemExit("error: --item is empty; leave it out to delete the whole list")
         data = client.delete(
             f"/api/tasks/{path_segment(args.list_name)}/items/{path_segment(args.item)}"
         )

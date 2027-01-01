@@ -8,6 +8,7 @@ import httpx
 import pytest
 
 from sidekick.cli import main as cli_main
+from sidekick.cli.client import ApiClient
 
 from .conftest import CSRF_TOKEN, envelope_err, envelope_ok
 
@@ -134,6 +135,24 @@ def test_relative_path_segments_are_refused(argv, name, capsys):
     assert code == 1
     assert requests == []
     assert f'"{name}" can\'t be used' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("item", ["", "  "])
+def test_tasks_delete_empty_item_sends_nothing(item):
+    sent: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        return httpx.Response(200, json=envelope_ok({"status": "deleted"}))
+
+    client = ApiClient(base_url="http://test", token="t")
+    client._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    with (
+        patch.object(cli_main, "ApiClient", return_value=client),
+        pytest.raises(SystemExit, match="--item is empty"),
+    ):
+        cli_main.main(["tasks", "delete", "Groceries", "--item", item])
+    assert sent == []
 
 
 def test_settings_get_renders_table(capsys):
