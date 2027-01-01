@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from telegram.constants import ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, RetryAfter, TimedOut
 
 from sidekick.telegram_format import escape_v2, reply_safe, send_safe, split_message
 
@@ -78,6 +78,38 @@ async def test_reply_safe_falls_back_on_bad_request():
     assert second_kwargs["text"] == "raw _text_"
     assert "parse_mode" not in second_kwargs
     assert result == "plain-reply"
+
+
+@pytest.fixture
+def no_waiting(monkeypatch):
+    waits = AsyncMock()
+    monkeypatch.setattr("sidekick.telegram_format.asyncio.sleep", waits)
+    return waits
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error", "wait"), [(TimedOut(), 1), (NetworkError("down"), 1), (RetryAfter(7), 7)]
+)
+async def test_reply_safe_retries_temporary_errors(no_waiting, error, wait):
+    message = MagicMock()
+    message.reply_text = AsyncMock(side_effect=[error, "ok"])
+    assert await reply_safe(message, "Deleted.") == "ok"
+    no_waiting.assert_awaited_once_with(wait)
+
+
+@pytest.mark.asyncio
+async def test_reply_safe_gives_up_in_the_end(no_waiting):
+    message = MagicMock()
+    message.reply_text = AsyncMock(side_effect=NetworkError("down"))
+    with pytest.raises(NetworkError):
+        await reply_safe(message, "Deleted.")
+    assert message.reply_text.await_count == 4
+
+    message.reply_text = AsyncMock(side_effect=RetryAfter(3600))
+    with pytest.raises(RetryAfter):
+        await reply_safe(message, "Deleted.")
+    assert message.reply_text.await_count == 1
 
 
 # --- Long messages ----------------------------------------------------------

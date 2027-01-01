@@ -19,11 +19,13 @@ wishlist follow-up.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from telegram.constants import MessageLimit, ParseMode
-from telegram.error import BadRequest
+from telegram.error import BadRequest, NetworkError, RetryAfter
 from telegram.helpers import escape_markdown
 
 if TYPE_CHECKING:
@@ -104,17 +106,48 @@ async def send_markdown_v2(
         return await bot.send_message(chat_id=chat_id, text=plain_text, **kwargs)
 
 
+# Waits between attempts to send a reply.
+REPLY_RETRY_DELAYS_SECONDS = (1.0, 3.0, 10.0)
+# Telegram can ask for a longer pause than it is worth waiting.
+MAX_RETRY_AFTER_SECONDS = 60.0
+
+
+async def _reply_with_retry(message: Message, **kwargs: Any) -> Message:
+    """``message.reply_text``, repeated after temporary errors.
+
+    After a timeout Telegram may already have delivered the message, so this can
+    send it twice. That is better than an action without any confirmation.
+    """
+    for delay in REPLY_RETRY_DELAYS_SECONDS:
+        try:
+            return await message.reply_text(**kwargs)
+        except BadRequest:
+            raise  # a NetworkError subclass, but resending won't help
+        except RetryAfter as exc:
+            after = exc.retry_after
+            seconds = after.total_seconds() if isinstance(after, timedelta) else float(after)
+            if seconds > MAX_RETRY_AFTER_SECONDS:
+                raise
+            delay = max(delay, seconds)
+            logger.warning("Telegram asked to wait %.0f s before sending a reply", delay)
+        except NetworkError as exc:
+            logger.warning("Reply not sent (%s); retrying in %.0f s", exc, delay)
+        await asyncio.sleep(delay)
+    return await message.reply_text(**kwargs)
+
+
 async def reply_safe(message: Message, text: str, **kwargs: Any) -> Message:
     """Reply to ``message`` using MarkdownV2, falling back to plain text.
 
-    Long text goes out as several replies; returns the last one.
+    Long text goes out as several replies; returns the last one. Temporary
+    Telegram errors are retried.
     """
     for part in split_message(text):
         try:
-            sent = await message.reply_text(
-                text=escape_v2(part), parse_mode=ParseMode.MARKDOWN_V2, **kwargs
+            sent = await _reply_with_retry(
+                message, text=escape_v2(part), parse_mode=ParseMode.MARKDOWN_V2, **kwargs
             )
         except BadRequest:
             logger.warning("Telegram rejected MarkdownV2 reply; resending as plain text")
-            sent = await message.reply_text(text=part, **kwargs)
+            sent = await _reply_with_retry(message, text=part, **kwargs)
     return sent
