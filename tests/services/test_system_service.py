@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -163,6 +164,27 @@ async def test_overview_slack_state(monkeypatch, platform_running, task_done, co
     data = await system.overview(bot_data)
     assert data["platforms"]["slack"] == expected
     assert data["platforms"]["telegram"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_slack_that_never_connected_is_not_running(monkeypatch):
+    """A real platform whose task is alive, as with an invalid app token."""
+    from sidekick.platforms.slack import SlackPlatform
+
+    _slack_env(monkeypatch, True)
+    platform = SlackPlatform()
+    platform._app_task = MagicMock()
+    platform._app_task.done.return_value = False
+    platform._socket_handler = SimpleNamespace(client=SimpleNamespace(current_session=None))
+
+    async def state():
+        return (await system.overview({"slack_platform": platform}))["platforms"]["slack"]
+
+    assert await state() == "disconnected"
+    platform._socket_handler.client.current_session = SimpleNamespace(closed=False)
+    assert await state() == "running"
+    platform._socket_handler.client.current_session.closed = True
+    assert await state() == "disconnected"
 
 
 @pytest.mark.asyncio

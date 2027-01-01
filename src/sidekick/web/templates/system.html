@@ -7,10 +7,10 @@
 </article>
 {%- endmacro %}
 {% macro platform(label, value) -%}
-{# running/enabled = healthy, stopped = broken, anything else (disabled, starting, unknown) = neutral #}
+{# running/enabled = healthy, stopped/disconnected = broken, anything else (disabled, starting, unknown) = neutral #}
 <article class="tile">
   <h2>{{ label }}</h2>
-  <p class="status {{ 'ok' if value in ('running', 'enabled') else ('down' if value == 'stopped' else 'neutral') }}">{{ value | capitalize }}</p>
+  <p class="status {{ 'ok' if value in ('running', 'enabled') else ('down' if value in ('stopped', 'disconnected') else 'neutral') }}">{{ value | capitalize }}</p>
 </article>
 {%- endmacro %}
 {% block content %}

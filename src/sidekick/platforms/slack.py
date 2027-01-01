@@ -97,6 +97,17 @@ class SlackPlatform(ChatPlatform):
         """True while the socket-mode connection task is alive."""
         return self._app_task is not None and not self._app_task.done()
 
+    @property
+    def is_connected(self) -> bool:
+        """True while there is an open connection to Slack.
+
+        The task outlives the connection: with a bad token, or after a lost
+        connection, the library keeps trying inside it.
+        """
+        client = getattr(self._socket_handler, "client", None)
+        session = getattr(client, "current_session", None)
+        return self.is_running and session is not None and not session.closed
+
     async def stop(self) -> None:
         if self._socket_handler is not None:
             await self._socket_handler.close_async()  # type: ignore[no-untyped-call]
