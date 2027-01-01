@@ -198,3 +198,17 @@ def test_errors_mask_credentials_in_the_base_url():
                 client.get(path)
             assert f"http://***@test{path}" in str(exc_info.value)
             assert "hunter2" not in str(exc_info.value)
+
+
+def test_errors_never_show_the_password_in_the_url():
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timed out", request=request)
+
+    url = "http://admin:hunter2@test"
+    with ApiClient(base_url=url, token="t") as client:
+        client._client = httpx.Client(base_url=url, transport=httpx.MockTransport(handler))
+        for call in (client.get, client.post):
+            with pytest.raises(CliError) as exc_info:
+                call("/api/chat")
+            assert "hunter2" not in str(exc_info.value)
+            assert "test/api/chat" in str(exc_info.value)
