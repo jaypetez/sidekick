@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -45,6 +46,14 @@ def test_dotenv_cannot_refill_what_the_script_blanks(smoke, tmp_path, monkeypatc
         finally:
             os.environ.clear()
             os.environ.update(before)
+
+
+def test_uses_a_free_port(smoke, tmp_path):
+    """On a fixed port another running Sidekick could answer and pass the test."""
+    assert smoke.PORT != 8080
+    assert smoke._bot_env(str(tmp_path))["SIDEKICK_WEB_PORT"] == str(smoke.PORT)
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", smoke.PORT))
 
 
 def test_fails_promptly_when_the_dashboard_never_comes_up(smoke, tmp_path, monkeypatch, capsys):

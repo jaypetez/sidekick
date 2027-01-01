@@ -22,6 +22,7 @@ Run:
 from __future__ import annotations
 
 import os
+import socket
 import subprocess
 import sys
 import tempfile
@@ -31,7 +32,16 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-PORT = 8080
+
+
+def _free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+# Not 8080: another Sidekick may be there, and would answer for the one tested.
+PORT = _free_port()
 BASE_URL = f"http://127.0.0.1:{PORT}"
 READY_TIMEOUT_SECONDS = 30.0
 
