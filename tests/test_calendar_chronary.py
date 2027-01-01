@@ -401,6 +401,42 @@ def test_update_refuses_half_a_switch(args, was_all_day):
         _update_kwargs(args, existing={"all_day": was_all_day})
 
 
+@pytest.mark.parametrize(
+    "times",
+    [
+        {"start_datetime": "2026-11-20T00:00:00Z", "end_datetime": "2026-11-21T00:00:00Z"},
+        {"end_datetime": "2026-11-21T00:00:00Z"},
+    ],
+)
+def test_update_accepts_all_day_times_in_the_listed_form(times):
+    """list_events writes all-day dates as midnight UTC; sending those back
+    must not turn the event into a timed one on the previous evening."""
+    kwargs = _update_kwargs(times, existing={"all_day": True})
+    assert kwargs["all_day"] is True
+    assert kwargs["end_time"] == "2026-11-21T00:00:00Z"
+
+
+def test_update_to_utc_midnight_keeps_a_timed_event_timed():
+    kwargs = _update_kwargs(
+        {"start_datetime": "2026-11-20T00:00:00Z", "end_datetime": "2026-11-21T00:00:00Z"},
+        existing={"all_day": False},
+    )
+    assert kwargs["all_day"] is False
+
+
+def test_create_refuses_a_date_mixed_with_a_datetime():
+    client = MagicMock()
+    with pytest.raises(ValueError, match="both"):
+        _make_provider(client=client).create_event(
+            {
+                "summary": "Trip",
+                "start_datetime": "2026-11-19T18:00:00-08:00",
+                "end_datetime": "2026-11-21",
+            }
+        )
+    client.events.create.assert_not_called()
+
+
 def test_update_without_times_leaves_all_day_alone():
     assert "all_day" not in _update_kwargs({"summary": "New"})
 

@@ -149,7 +149,7 @@ class ChronaryProvider(CalendarProvider):
         if metadata:
             kwargs["metadata"] = metadata
         # Plain YYYY-MM-DD dates mean an all-day event.
-        if "T" not in args["start_datetime"]:
+        if _are_dates([args["start_datetime"], args["end_datetime"]]):
             kwargs["all_day"] = True
 
         event = self.client.events.create(**kwargs)
@@ -198,15 +198,14 @@ class ChronaryProvider(CalendarProvider):
         Dates mean all-day and datetimes mean timed. Switching needs both ends:
         the one left out would keep a value that makes no sense any more.
         """
-        all_day = "T" not in times[0]
-        if any(("T" not in t) != all_day for t in times):
-            raise ValueError(
-                "start_datetime and end_datetime must both be dates (all-day) or both "
-                "be date-times (timed)"
-            )
-        if len(times) == 1:
+        all_day = _are_dates(times)
+        as_listed = all(_is_utc_midnight(t) for t in times)
+        if len(times) == 1 or as_listed:
             existing = self.client.events.get(calendar_id=self.calendar_id, event_id=event_id)
-            if bool(_attr(existing, "all_day", False)) != all_day:
+            was_all_day = bool(_attr(existing, "all_day", False))
+            if was_all_day and as_listed:
+                return True  # our own form for all-day events, sent back to us
+            if len(times) == 1 and was_all_day != all_day:
                 raise ValueError(
                     "give both start_datetime and end_datetime to switch an event between "
                     "all-day and timed"
@@ -286,6 +285,22 @@ class ChronaryProvider(CalendarProvider):
                 str(_attr(w, "message", w)) for w in (_attr(result, "warnings") or [])
             ]
         return answer
+
+
+def _are_dates(times: list[str]) -> bool:
+    """True if all of these are plain dates, False if all are date-times."""
+    dates = "T" not in times[0]
+    if any(("T" not in t) != dates for t in times):
+        raise ValueError(
+            "start_datetime and end_datetime must both be dates (all-day) or both "
+            "be date-times (timed)"
+        )
+    return dates
+
+
+def _is_utc_midnight(value: str) -> bool:
+    """Whether this is how ``list_events`` writes an all-day event's date."""
+    return value.endswith(("T00:00:00Z", "T00:00:00+00:00"))
 
 
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
