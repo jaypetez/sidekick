@@ -93,6 +93,49 @@ def test_comment_after_an_empty_value_is_not_a_secret(scan, scanner, monkeypatch
     assert problems == 0
 
 
+@pytest.mark.parametrize("key", ["OLLAMA_BASE_URL", "SIDEKICK_API_URL"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"http://me:{FAKE}@host:11434",
+        f"me:{FAKE}@host",
+        f"http://me:{FAKE}%2F@host",
+        f"http://me:{FAKE}/@host",
+    ],
+)
+def test_password_in_a_url_is_found(scan, key, url):
+    leaked = FAKE + url.partition(FAKE)[2].partition("@")[0]
+    problems, out = scan(f"{key}={url}\n", leaked)
+    assert problems == 1
+    assert f"{key} (password)" in out
+
+
+def test_public_settings_are_not_reported(scan):
+    assert scan("SIDEKICK_UPDATE_REPO=jaypetez/sidekick\n", "jaypetez/sidekick")[0] == 0
+
+
+def test_missing_env_file_is_a_problem_only_if_named(scanner, monkeypatch, capsys):
+    monkeypatch.setattr(scanner, "gitleaks_scan", lambda: 0)
+    monkeypatch.setattr(scanner, "tracked_file_scan", lambda: 0)
+    assert scanner.main(["--env", "no-such-file"]) == 1
+    assert "NOT FOUND" in capsys.readouterr().out
+    assert scanner.known_value_scan([Path("no-such-file")], required=False) == 0
+
+
+def test_staged_changes_are_pattern_scanned(scanner, monkeypatch, capsys):
+    """gitleaks: ``--pre-commit`` alone covers only unstaged changes."""
+    runs = []
+
+    def run(args, **_kwargs):
+        runs.append(args)
+        return subprocess.CompletedProcess(args, 1 if "--staged" in args else 0, "found", "")
+
+    monkeypatch.setattr(scanner.shutil, "which", lambda _name: "gitleaks")
+    monkeypatch.setattr(scanner.subprocess, "run", run)
+    assert scanner.gitleaks_scan() == 1
+    assert len(runs) == 3
+
+
 def test_unclosed_quote_with_many_escapes_is_parsed_quickly(tmp_path):
     env_file = tmp_path / "test.env"
     env_file.write_text('NAME="' + r"\a" * 200 + "\n", encoding="utf-8")
