@@ -24,8 +24,9 @@ import logging
 import os
 import signal
 import sys
+from collections.abc import Coroutine
 from datetime import UTC, datetime
-from typing import Any, TypeAlias
+from typing import Any, TypeAlias, TypeVar
 
 import anyio
 from dotenv import load_dotenv
@@ -71,6 +72,8 @@ from .reminders import load_custom_reminders, setup_scheduler  # noqa: E402
 from .telegram_format import reply_safe  # noqa: E402
 from .util import slack_configured, watch_task, web_bind  # noqa: E402
 from .web import make_app as make_web_app  # noqa: E402
+
+T = TypeVar("T")
 
 TELEGRAM_ALLOWED_ENV = "TELEGRAM_ALLOWED_USER_IDS"
 
@@ -267,6 +270,15 @@ async def handle_personality(update: Update, context: ContextTypes.DEFAULT_TYPE)
     await update.message.reply_text(f"Personality set to: {label}")
 
 
+def _start_turn(bot_data: dict[str, Any], work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
+    """Run ``work`` as a task that shutdown cancels (see ``SidekickApplication.stop``)."""
+    task = asyncio.create_task(work)
+    turns: set[asyncio.Task[Any]] = bot_data.setdefault(TELEGRAM_TURNS_KEY, set())
+    turns.add(task)
+    task.add_done_callback(turns.discard)
+    return task
+
+
 async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not update.message or not update.message.text or not update.effective_chat:
         return
@@ -295,10 +307,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     # Started before the first network call: updates are handled concurrently, and
     # two quick messages must reach the agent's per-chat queue in the order sent.
-    turn = asyncio.create_task(agent.process_message(chat_id, user_text))
-    turns: set[asyncio.Task[str]] = context.bot_data.setdefault(TELEGRAM_TURNS_KEY, set())
-    turns.add(turn)
-    turn.add_done_callback(turns.discard)
+    turn = _start_turn(context.bot_data, agent.process_message(chat_id, user_text))
 
     # Best-effort: a network blip on the typing indicator must not drop the message.
     try:
@@ -326,7 +335,17 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         await update.message.reply_text("Sorry, something went wrong. Please try again.")
         return
 
-    await reply_safe(update.message, reply)
+    # Also a task that shutdown can cancel: sending may wait between attempts.
+    sending = _start_turn(context.bot_data, reply_safe(update.message, reply))
+    try:
+        await sending
+    except asyncio.CancelledError:
+        task = asyncio.current_task()
+        if task is not None and task.cancelling():
+            raise
+        logger.error("Shutting down before the reply to chat %d was sent", chat_id)
+    except TelegramError:
+        logger.exception("Could not send the reply to chat %d", chat_id)
 
 
 # ---------------------------------------------------------------------------
