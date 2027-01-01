@@ -135,6 +135,18 @@ class SlackPlatform(ChatPlatform):
             user = event.get("user", "")
             chat_id = f"{CHAT_ID_PREFIX}:{channel}"
 
+            # Optional channel allowlist — if set, only those channels. Checked
+            # before the user so the bot stays silent everywhere else, instead of
+            # posting the denial reply in a channel it should ignore.
+            channel_allow = _slack_channel_allowlist()
+            if channel_allow and not is_allowed(channel, channel_allow):
+                logger.warning(
+                    "slack_denied reason=channel_not_allowlisted user_id=%s channel=%s",
+                    user,
+                    channel,
+                )
+                return
+
             # Closed-by-default user allowlist.
             user_allow = _slack_user_allowlist()
             if not is_allowed(user, user_allow):
@@ -144,16 +156,6 @@ class SlackPlatform(ChatPlatform):
                     channel,
                 )
                 await say(text=DENIED_MESSAGE, mrkdwn=False)
-                return
-
-            # Optional channel allowlist — if set, only those channels.
-            channel_allow = _slack_channel_allowlist()
-            if channel_allow and not is_allowed(channel, channel_allow):
-                logger.warning(
-                    "slack_denied reason=channel_not_allowlisted user_id=%s channel=%s",
-                    user,
-                    channel,
-                )
                 return
 
             # Per-user rate limit.
