@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
+import runpy
 import stat
 import sys
 from pathlib import Path
@@ -216,6 +218,98 @@ def test_overlay_is_replaced_only_after_the_write(monkeypatch, save):
     save()
     assert held == {"CLAUDE_MODEL": "old"}
     assert runtime_config._load() != held
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"CLAUDE_MODEL": "kept-aside",}',  # trailing comma from a hand edit
+        '{"CLAUDE_MODEL": "kept-aside"}'.encode("utf-16"),
+        b'["kept-aside"]',
+    ],
+    ids=["trailing-comma", "utf-16", "not-an-object"],
+)
+def test_damaged_file_is_quarantined_not_overwritten(
+    isolated_runtime_config, monkeypatch, caplog, content
+):
+    monkeypatch.setenv("CLAUDE_MODEL", "from-env")
+    path = Path(isolated_runtime_config)
+    path.write_bytes(content)
+    path.chmod(0o644)
+    runtime_config.reset_cache()
+
+    assert runtime_config.get("CLAUDE_MODEL") == "from-env"
+    runtime_config.set_value("OLLAMA_MODEL", "new")
+
+    [quarantined] = path.parent.glob("runtime.json.corrupt-*")
+    assert quarantined.read_bytes() == content
+    if sys.platform != "win32":
+        assert stat.S_IMODE(quarantined.stat().st_mode) == 0o600
+    assert json.loads(path.read_text()) == {"OLLAMA_MODEL": "new"}
+    [record] = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert str(quarantined) in record.getMessage()
+    # A repaired file moved back under a running Sidekick would be overwritten.
+    assert "stop Sidekick, fix that file, move it back, then start" in record.getMessage()
+    assert "kept-aside" not in caplog.text  # the file can hold API keys
+
+
+def test_damaged_file_that_cannot_be_moved_is_never_overwritten(
+    isolated_runtime_config, monkeypatch, caplog
+):
+    monkeypatch.setenv("CLAUDE_MODEL", "from-env")
+    path = Path(isolated_runtime_config)
+    path.write_text("{")
+    real_replace = Path.replace
+    writable = False
+
+    def _replace(self, target):
+        if not writable:
+            raise PermissionError("read-only directory")
+        return real_replace(self, target)
+
+    monkeypatch.setattr(Path, "replace", _replace)
+    runtime_config.reset_cache()
+    # Reading settings (also at startup) still works.
+    assert runtime_config.get("CLAUDE_MODEL") == "from-env"
+    assert "could not be moved aside" in caplog.text
+
+    with pytest.raises(OSError, match="not overwriting"):
+        runtime_config.set_value("OLLAMA_MODEL", "new")
+    assert path.read_text() == "{"
+
+    writable = True
+    runtime_config.set_value("OLLAMA_MODEL", "new")
+    [quarantined] = path.parent.glob("runtime.json.corrupt-*")
+    assert quarantined.read_text() == "{"
+    assert json.loads(path.read_text()) == {"OLLAMA_MODEL": "new"}
+
+
+def test_save_works_once_an_unmovable_damaged_file_is_gone(isolated_runtime_config, monkeypatch):
+    path = Path(isolated_runtime_config)
+    path.write_text("{")
+
+    def _denied(self, target):
+        raise PermissionError("read-only directory")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(Path, "replace", _denied)
+        runtime_config.reset_cache()
+        runtime_config.get("CLAUDE_MODEL")
+    path.unlink()
+    runtime_config.set_value("OLLAMA_MODEL", "new")
+    assert json.loads(path.read_text()) == {"OLLAMA_MODEL": "new"}
+
+
+def test_secret_scan_flags_a_tracked_quarantine_file():
+    script = Path(__file__).parents[1] / "scripts" / "scan_secrets.py"
+    patterns = runpy.run_path(str(script))["FORBIDDEN_TRACKED"]
+    assert any(fnmatch.fnmatch("runtime.json.corrupt-1700000000", p) for p in patterns)
+
+
+def test_file_with_utf8_bom_is_read(isolated_runtime_config):
+    Path(isolated_runtime_config).write_text('{"CLAUDE_MODEL": "m"}', encoding="utf-8-sig")
+    runtime_config.reset_cache()
+    assert runtime_config.get("CLAUDE_MODEL") == "m"
 
 
 def test_source_reports_override_env_and_default(monkeypatch):
