@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 import mcp.types as types
 import pytest
 
+from sidekick import runtime_config
 from sidekick.mcp_server import MCPServer
 
 
@@ -53,6 +54,16 @@ def test_dispatch_all_tools_registered():
     for tool_name in expected_tools:
         result = server._dispatch(tool_name, {"test": True})
         assert result != {"error": f"Unknown tool: {tool_name}"}, f"{tool_name} not registered"
+
+
+def test_timezone_passed_by_sidekick_wins_over_a_pending_change(monkeypatch):
+    """This process can be restarted while a saved timezone waits for a full restart."""
+    monkeypatch.setenv("TIMEZONE", "America/Chicago")
+    runtime_config.set_value("TIMEZONE", "Europe/Paris")
+    with patch("sidekick.mcp_server.Server"):
+        assert MCPServer().timezone == "America/Chicago"
+        monkeypatch.delenv("TIMEZONE")
+        assert MCPServer().timezone == "Europe/Paris"
 
 
 def test_find_free_time_delegates_to_calendar():
