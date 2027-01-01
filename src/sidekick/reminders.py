@@ -585,14 +585,17 @@ def _update_builtin(
             "set a lead time in settings to turn them on"
         )
 
-    if new_time is not None:
-        runtime_config.set_value("MORNING_REMINDER_TIME", new_time)
-    if enabled is not None:
-        runtime_config.set_builtin_paused(reminder_id, not enabled)
-    if reminder_id == "morning_summary":
-        _sync_morning_summary(scheduler)
-    else:
-        _sync_pre_event_check(scheduler)
+    try:
+        if new_time is not None:
+            runtime_config.set_value("MORNING_REMINDER_TIME", new_time)
+        if enabled is not None:
+            runtime_config.set_builtin_paused(reminder_id, not enabled)
+    finally:
+        # Even if the second write failed, so the job matches what was saved.
+        if reminder_id == "morning_summary":
+            _sync_morning_summary(scheduler)
+        else:
+            _sync_pre_event_check(scheduler)
     return {"status": "paused" if enabled is False else "updated", "id": reminder_id}
 
 

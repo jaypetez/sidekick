@@ -627,11 +627,63 @@ async def test_failed_save_changes_nothing(start_bot, monkeypatch):
     def disk_full(_overlay):
         raise OSError("disk full")
 
-    monkeypatch.setattr(runtime_config, "_persist", disk_full)
-    with pytest.raises(OSError):
-        _update(scheduler, "pre_event_check", enabled=False)
+    with monkeypatch.context() as broken:
+        broken.setattr(runtime_config, "_persist", disk_full)
+        with pytest.raises(OSError):
+            _update(scheduler, "pre_event_check", enabled=False)
+        with pytest.raises(OSError):
+            _update(scheduler, "morning_summary", hour=9, minute=0)
     assert not runtime_config.builtin_paused("pre_event_check")
     assert not _is_paused(scheduler, "pre_event_check")
+    assert runtime_config.get("MORNING_REMINDER_TIME") == "07:30"
+
+    # The failed time edit must not come back with the next change either.
+    _update(scheduler, "morning_summary", enabled=True)
+    assert _morning(scheduler) == ("7", "30")
+
+
+@pytest.mark.asyncio
+async def test_half_failed_change_leaves_job_matching_saved_state(start_bot, monkeypatch):
+    from sidekick import runtime_config
+
+    scheduler = start_bot()
+    monkeypatch.setattr(runtime_config, "set_builtin_paused", MagicMock(side_effect=OSError))
+    with pytest.raises(OSError):
+        _update(scheduler, "morning_summary", hour=6, minute=0, enabled=False)
+    assert runtime_config.get("MORNING_REMINDER_TIME") == "06:00"
+    assert _morning(scheduler) == ("6", "0")
+    assert not _is_paused(scheduler, "morning_summary")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("writes_before_failure", [0, 1])
+async def test_retrying_a_failed_settings_save_updates_the_job(
+    start_bot, monkeypatch, writes_before_failure
+):
+    """Regression: the retry saw an unchanged value and left the job at the old time."""
+    from sidekick import runtime_config
+    from sidekick.services import settings as settings_service
+
+    scheduler = start_bot()
+    changes = {"MORNING_REMINDER_TIME": "06:00", "PRE_EVENT_REMINDER_MINUTES": "45"}
+    real_persist = runtime_config._persist
+    writes = 0
+
+    def fills_up(overlay):
+        nonlocal writes
+        if writes >= writes_before_failure:
+            raise OSError("disk full")
+        writes += 1
+        real_persist(overlay)
+
+    with monkeypatch.context() as broken:
+        broken.setattr(runtime_config, "_persist", fills_up)
+        with pytest.raises(OSError):
+            await settings_service.update(changes, scheduler=scheduler)
+
+    await settings_service.update(changes, scheduler=scheduler)
+    assert _morning(scheduler) == ("6", "0")
+    assert scheduler.get_job("pre_event_check").args[3] == 45
 
 
 def test_paused_state_is_not_exposed_as_a_setting():

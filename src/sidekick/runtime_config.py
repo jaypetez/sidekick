@@ -202,10 +202,7 @@ def set_value(key: str, value: str, *, persist: bool = True) -> None:
     """Set an editable key. Raises :class:`ConfigError` for non-whitelisted keys."""
     validate(key, value)
     with _lock:
-        overlay = _load()
-        overlay[key] = value
-        if persist:
-            _persist(overlay)
+        _commit({**_load(), key: value}, persist=persist)
 
 
 def unset(key: str, *, persist: bool = True) -> None:
@@ -213,8 +210,8 @@ def unset(key: str, *, persist: bool = True) -> None:
     validate(key, "")
     with _lock:
         overlay = _load()
-        if overlay.pop(key, None) is not None and persist:
-            _persist(overlay)
+        if key in overlay:
+            _commit({k: v for k, v in overlay.items() if k != key}, persist=persist)
 
 
 # Internal state kept in the same file, not an editable setting: the built-in
@@ -242,9 +239,15 @@ def set_builtin_paused(reminder_id: str, paused: bool) -> None:
         updated = {k: v for k, v in overlay.items() if k != _PAUSED_BUILTINS_KEY}
         if ids:
             updated[_PAUSED_BUILTINS_KEY] = ",".join(sorted(ids))
+        _commit(updated, persist=True)
+
+
+def _commit(updated: dict[str, str], *, persist: bool) -> None:
+    """Make ``updated`` the overlay, but only once it is safely on disk."""
+    global _overlay
+    if persist:
         _persist(updated)
-        overlay.clear()
-        overlay.update(updated)
+    _overlay = updated
 
 
 def _persist(overlay: dict[str, str]) -> None:
