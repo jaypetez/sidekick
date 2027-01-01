@@ -125,7 +125,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 
 ### Conversation history
 
-Per-chat history in `agent.py` (`conversation_history`), bounded to `MAX_HISTORY_TURNS = 20` pairs. Keys are the raw `int` chat id for Telegram, and prefixed strings elsewhere: `"sl:<channel>"` (Slack), `"web:local"` (web chat), `"cli:default"` (CLI). Use a new prefix for any new platform so ids can't collide. On `anthropic.BadRequestError` that chat's history is cleared.
+Per-chat history in `agent.py` (`conversation_history`), bounded to `MAX_HISTORY_TURNS = 20` pairs. Keys are the raw `int` chat id for Telegram, and prefixed strings elsewhere: `"sl:<channel>"` (Slack), `"web:local"` (web chat), `"cli:default"` (CLI). Use a new prefix for any new platform so ids can't collide. On `anthropic.BadRequestError` the call is retried once without the earlier turns: if that works they are dropped (and the user is told), otherwise the error is raised and the history kept, because a 400 can also mean e.g. a spend limit.
 
 ## Testing
 

@@ -119,22 +119,81 @@ async def test_process_message_mcp_empty_content_emits_no_result():
     assert json.loads(tool_results_message["content"][0]["content"]) == {"error": "no result"}
 
 
-@pytest.mark.asyncio
-async def test_process_message_clears_history_on_bad_request():
-    llm = MagicMock()
-    llm.chat = AsyncMock(
-        side_effect=anthropic.BadRequestError(
-            message="bad",
-            response=MagicMock(),
-            body={"error": {"message": "bad"}},
-        )
+def _bad_request(message: str = "bad") -> anthropic.BadRequestError:
+    return anthropic.BadRequestError(
+        message=message, response=MagicMock(), body={"error": {"message": message}}
     )
-    agent = _make_agent(llm=llm)
-    # Seed some history so we can verify it gets cleared.
-    agent.conversation_history[42] = [{"role": "user", "content": "prior"}]
+
+
+PRIOR = [{"role": "user", "content": "prior"}, {"role": "assistant", "content": "ok"}]
+
+
+@pytest.mark.asyncio
+async def test_bad_request_caused_by_history_drops_it_and_answers():
+    """Corrupt or overlong history: the turn works without it, so only then drop it."""
+    sent: list[list[dict]] = []
+
+    async def chat(*, system, messages, tools, max_tokens):
+        sent.append(list(messages))
+        if messages[0]["content"] == "prior":
+            raise _bad_request("prompt is too long")
+        return _text_response("Hello!")
+
+    agent = _make_agent(llm=MagicMock(chat=chat))
+    agent.conversation_history[42] = list(PRIOR)
+
     reply = await agent.process_message(42, "hi")
-    assert "reset" in reply.lower()
-    assert 42 not in agent.conversation_history
+
+    assert reply.endswith("Hello!")
+    assert "forget our earlier conversation" in reply
+    assert [len(m) for m in sent] == [3, 1]
+    history = agent.conversation_history[42]
+    assert history[0] == {"role": "user", "content": "hi"}
+    assert len(history) == 2
+    # The chat is healthy again: no retry and no note on the next turn.
+    assert await agent.process_message(42, "again") == "Hello!"
+    assert len(sent) == 3
+
+
+@pytest.mark.asyncio
+async def test_bad_request_unrelated_to_history_keeps_it():
+    """A spend limit is also a 400; it fails with or without the history."""
+    llm = MagicMock()
+    llm.chat = AsyncMock(side_effect=_bad_request("spend limit reached"))
+    agent = _make_agent(llm=llm)
+    agent.conversation_history[42] = list(PRIOR)
+
+    with pytest.raises(anthropic.BadRequestError):
+        await agent.process_message(42, "hi")
+
+    assert agent.conversation_history[42] == PRIOR
+    assert llm.chat.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_bad_request_mid_turn_does_not_rerun_tools():
+    """History that only becomes too long after a tool result: retry the call, not the tool."""
+    sent: list[list[dict]] = []
+
+    async def chat(*, system, messages, tools, max_tokens):
+        sent.append(list(messages))
+        if len(sent) == 1:
+            return _tool_use_response("add_task", {"title": "milk"})
+        if messages[0]["content"] == "prior":
+            raise _bad_request("prompt is too long")
+        return _text_response("Added.")
+
+    agent = _make_agent(llm=MagicMock(chat=chat))
+    agent.session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[]))
+    agent.conversation_history[42] = list(PRIOR)
+
+    reply = await agent.process_message(42, "add milk")
+
+    assert reply.endswith("Added.")
+    agent.session.call_tool.assert_awaited_once()
+    # The retry still pairs the tool_use with its tool_result.
+    assert [m["role"] for m in sent[-1]] == ["user", "assistant", "user"]
+    assert sent[-1][0] == {"role": "user", "content": "add milk"}
 
 
 @pytest.mark.asyncio
