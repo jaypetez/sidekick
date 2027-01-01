@@ -50,7 +50,7 @@ async def create(request: web.Request) -> web.Response:
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
     required = ("summary", "start_datetime", "end_datetime")
-    missing = [k for k in required if not str(body.get(k, "")).strip()]
+    missing = [k for k in required if body.get(k) is None or not str(body[k]).strip()]
     if missing:
         return error("missing_field", f"required: {', '.join(missing)}", status=400)
     try:

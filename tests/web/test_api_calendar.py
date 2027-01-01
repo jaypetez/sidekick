@@ -188,3 +188,18 @@ async def test_recurring_event_choices_reach_the_provider(cal_client, calendar_p
         {"event_id": "evt_1", "occurrence_start": "2026-11-18T00:00:00Z"},
         {"event_id": "evt_1", "whole_series": True},
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("field", ["summary", "start_datetime", "end_datetime"])
+async def test_create_event_rejects_null_fields(cal_client, calendar_provider, field):
+    body = {
+        "summary": "x",
+        "start_datetime": "2026-05-24T09:00",
+        "end_datetime": "2026-05-24T10:00",
+        field: None,
+    }
+    resp = await cal_client.post("/api/events", json=body)
+    assert resp.status == 400
+    assert field in (await resp.json())["error"]["message"]
+    calendar_provider.create_event.assert_not_called()

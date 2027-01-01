@@ -35,7 +35,7 @@ async def create(request: web.Request) -> web.Response:
     if not isinstance(body, dict):
         return error("invalid_body", "expected JSON object", status=400)
 
-    message = str(body.get("message", "")).strip()
+    message = str(body.get("message") or "").strip()
     if not message:
         return error("missing_field", "message is required", status=400)
     run_at = body.get("run_at") or None

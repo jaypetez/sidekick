@@ -33,6 +33,15 @@ async def _envelope_errors(
 ) -> web.StreamResponse:
     """Catch exceptions and emit a uniform ``{data, error}`` JSON body."""
     try:
+        if request.can_read_body:
+            try:
+                await request.text()  # cached, so handlers don't read it twice
+            except (UnicodeError, LookupError):
+                return error(
+                    "invalid_body",
+                    "the body is not valid text in its declared charset (UTF-8 by default)",
+                    status=400,
+                )
         return await handler(request)
     except web.HTTPException as exc:
         # 2xx/3xx redirects flow through unchanged; only error responses get rewrapped.
