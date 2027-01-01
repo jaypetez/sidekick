@@ -589,11 +589,6 @@ async def _shutdown_services(bot_data: dict[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def post_init(application: AppT) -> None:
-    """Called by PTB after the event loop starts — wire up all components."""
-    await _bootstrap_services(application.bot_data, application.bot)
-
-
 async def post_shutdown(application: AppT) -> None:
     """Clean up on shutdown."""
     await _shutdown_services(application.bot_data)
@@ -772,9 +767,21 @@ TURN_SHUTDOWN_GRACE_SECONDS = 1.5
 
 
 class SidekickApplication(Application[Any, Any, Any, Any, Any, Any]):
-    """PTB waits for every handler before it stops; don't let an LLM call hold it up."""
+    """PTB's application, adapted to an app that is more than a Telegram bot."""
+
+    async def initialize(self) -> None:
+        """Start everything else before the first contact with Telegram.
+
+        PTB calls this again until Telegram answers, and ``post_init`` only after
+        that, so an outage would keep the dashboard, web chat and Slack down too.
+        """
+        if not self.bot_data.get("services_started"):
+            self.bot_data["services_started"] = True
+            await _bootstrap_services(self.bot_data, self.bot)
+        await super().initialize()
 
     async def stop(self) -> None:
+        """PTB waits for every handler; don't let an LLM call hold up the shutdown."""
         reaper = asyncio.create_task(_cancel_turns(self.bot_data))
         try:
             await super().stop()
@@ -809,7 +816,6 @@ def main() -> None:
         .token(token)
         # A slow turn must not hold up other chats, or /reset in its own.
         .concurrent_updates(True)
-        .post_init(post_init)
         .post_shutdown(post_shutdown)
         .build()
     )
@@ -823,9 +829,8 @@ def main() -> None:
 
     logger.info("Starting polling...")
     # Keep retrying (with PTB's backoff) when Telegram can't be reached at
-    # startup. The default (0 retries) exits on the first timeout, so a short
-    # network blip turned into a container restart loop that also took the
-    # dashboard and the Chronary webhook down with it.
+    # startup. The default (0 retries) exits on the first timeout, which would
+    # also stop the dashboard and the Chronary webhook.
     application.run_polling(drop_pending_updates=True, bootstrap_retries=-1)
 
 

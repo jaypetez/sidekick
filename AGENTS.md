@@ -50,7 +50,7 @@ One asyncio event loop in the main process runs the chat surfaces, the scheduler
 
 ### Startup (`bot.py::_bootstrap_services`)
 
-Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
+Shared by `SidekickApplication.initialize()` (Telegram; runs before the first contact with Telegram, so an outage there keeps nothing else down) and `_run_web_only()` (`bot=None`):
 
 1. Spawn the MCP subprocess and wait up to 15 s for `session_ready`.
 2. `reminders.setup_scheduler()` — registers built-in jobs and starts the scheduler.
