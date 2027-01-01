@@ -1,8 +1,8 @@
 """aiohttp middlewares for the dashboard's defense-in-depth layer.
 
-* :func:`security_headers_middleware` — sets CSP, X-Frame-Options,
+* :func:`add_security_headers` — sets CSP, X-Frame-Options,
   Referrer-Policy, X-Content-Type-Options, Permissions-Policy on every
-  response.
+  response. A response signal, not a middleware.
 * :func:`csrf_middleware` — verifies the CSRF token on every
   state-changing request. Reads the token from the form field
   ``_csrf`` or the ``X-CSRF-Token`` header. Skips ``/static/`` and
@@ -57,20 +57,19 @@ _CSP = (
 )
 
 
-@web.middleware
-async def security_headers_middleware(
-    request: web.Request,
-    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
-) -> web.StreamResponse:
-    """Add standard browser-security headers to every response."""
-    response = await handler(request)
+async def add_security_headers(_request: web.Request, response: web.StreamResponse) -> None:
+    """Add standard browser-security headers to every response.
+
+    An ``on_response_prepare`` handler: a middleware only sees responses that
+    are *returned*, so it would miss raised redirects and HTTP errors, and the
+    500 aiohttp builds for an unhandled exception.
+    """
     headers = response.headers
     headers.setdefault("Content-Security-Policy", _CSP)
     headers.setdefault("X-Content-Type-Options", "nosniff")
     headers.setdefault("X-Frame-Options", "DENY")
     headers.setdefault("Referrer-Policy", "no-referrer")
-    headers.setdefault("Permissions-Policy", "()")
-    return response
+    headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 
 
 def _host_without_port(host_header: str) -> str:

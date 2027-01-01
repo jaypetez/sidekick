@@ -93,7 +93,8 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 ### Web app (`web/`)
 
 - `web/app.py::make_app()` is the factory; production wiring is `bot.py::_run_web()`. Tests pass a mocked `bot_data` and optionally mocked `task_store` / `calendar_provider`.
-- Middleware (`web/middleware.py`): security headers, Host check (DNS-rebinding guard; only when auth is off), CSRF on state-changing requests (skipped for a valid bearer token), and auth when `SIDEKICK_WEB_AUTH_TOKEN` is set (session cookie from `/login` or `Authorization: Bearer`). `web/auth.py` holds the path lists and token rules — a non-loopback bind is refused without a token. Full model: `docs/security.md`.
+- Security headers are added by an `on_response_prepare` signal (`web/middleware.py::add_security_headers`), so they also reach redirects and errors.
+- Middleware (`web/middleware.py`): Host check (DNS-rebinding guard; only when auth is off), CSRF on state-changing requests (skipped for a valid bearer token), and auth when `SIDEKICK_WEB_AUTH_TOKEN` is set (session cookie from `/login` or `Authorization: Bearer`). `web/auth.py` holds the path lists and token rules — a non-loopback bind is refused without a token. Full model: `docs/security.md`.
 - Handlers live in `web/handlers/`. The calendar module is `calendar_routes.py` — don't rename it; `calendar.py` would shadow the stdlib.
 - Wrap sync provider calls with `sidekick.util.run_sync()` (`web/helpers.py` re-exports it) so they don't block the shared loop. Never call sync providers directly from a handler.
 - Jinja2 templates in `web/templates/`; htmx from a CDN with SRI in `base.html`. No build step.

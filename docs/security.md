@@ -93,7 +93,8 @@ only intended user. The threat model assumes:
   (`default-src 'self'`, scripts from `'self'` and `https://unpkg.com`,
   `frame-ancestors 'none'`, `form-action 'self'`, `base-uri 'self'`),
   `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`,
-  `Referrer-Policy: no-referrer` and a restrictive `Permissions-Policy`.
+  `Referrer-Policy: no-referrer` and a `Permissions-Policy` that turns off
+  the camera, microphone and geolocation.
   HTML responses also get `Cache-Control: no-store, no-cache,
   must-revalidate`. The CSP still allows `'unsafe-inline'` scripts for a
   few small inline bootstraps.
