@@ -60,13 +60,17 @@ async def chronary(request: web.Request) -> web.StreamResponse:
         raise web.HTTPRequestEntityTooLarge(
             max_size=MAX_BODY_BYTES, actual_size=request.content_length
         )
-    body = await request.content.read(MAX_BODY_BYTES + 1)
-    if len(body) > MAX_BODY_BYTES:
-        raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=len(body))
+    # Read to EOF: a single read(n) returns only what has arrived so far, and a
+    # body split across packets would then fail its signature check.
+    body = bytearray()
+    async for chunk in request.content.iter_any():
+        body += chunk
+        if len(body) > MAX_BODY_BYTES:
+            raise web.HTTPRequestEntityTooLarge(max_size=MAX_BODY_BYTES, actual_size=len(body))
 
     try:
         notice = parse_reminder(
-            body,
+            bytes(body),
             request.headers,
             secret=secret,
             calendar_id=os.getenv("CHRONARY_CALENDAR_ID") or None,
