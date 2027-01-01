@@ -138,6 +138,27 @@ def test_chat_send_prints_assistant_reply(capsys):
     assert "hello back" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize("argv", [["chat", "send", "hi"], ["settings", "test-llm"]])
+def test_llm_commands_wait_longer_for_the_reply(argv):
+    _, requests = _run(argv, response_data={"assistant": "ok"})
+    timeout = requests[0].extensions["timeout"]
+    assert timeout["read"] == 600.0
+    assert timeout["connect"] == 15.0
+
+
+def test_other_commands_keep_the_short_timeout(make_client):
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json=envelope_ok({}))
+
+    with make_client(handler) as client:
+        client._client.timeout = httpx.Timeout(15.0)
+        client.post("/api/chat/reset", json_body={})
+    assert seen[0].extensions["timeout"]["read"] == 15.0
+
+
 def test_chat_send_uses_provided_chat_id():
     code, requests = _run(
         ["chat", "send", "hi", "--chat-id", "cli:experimentA"],

@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 from typing import Any
 
-from ..client import ApiClient
+from ..client import LLM_TIMEOUT, ApiClient
 from ..format import emit_json, emit_text
 
 
@@ -33,7 +33,11 @@ def register(parent: argparse._SubParsersAction[Any]) -> None:
 
 
 def _send(client: ApiClient, args: argparse.Namespace) -> None:
-    data = client.post("/api/chat", json_body={"text": args.text, "chat_id": args.chat_id})
+    data = client.post(
+        "/api/chat",
+        json_body={"text": args.text, "chat_id": args.chat_id},
+        timeout=LLM_TIMEOUT,
+    )
     if args.json:
         emit_json(data)
         return
