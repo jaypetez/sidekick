@@ -178,8 +178,8 @@ class MCPServer:
                             "end_date": {
                                 "type": "string",
                                 "description": (
-                                    "Last day to search (YYYY-MM-DD), at most 14 days after "
-                                    "start_date. Defaults to start_date."
+                                    "Last day to search (YYYY-MM-DD). Defaults to start_date. "
+                                    "A search covers at most 14 days, counting both."
                                 ),
                             },
                             "duration_minutes": {
