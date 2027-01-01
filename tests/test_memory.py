@@ -80,6 +80,14 @@ def test_query_filters_and_escapes_like_wildcards(store):
     assert len(store.list_memories("DENTIST")) == 1
 
 
+def test_case_is_ignored_beyond_ascii(store):
+    store.add("Élodie likes tea")
+
+    assert store.add("élodie likes tea")["status"] == "already remembered"
+    assert len(store.list_memories("ÉLODIE")) == 1
+    assert store.forget(match="élodie")["content"] == "Élodie likes tea"
+
+
 def test_delete_by_id(store):
     saved = store.add("temporary")
     assert store.delete(saved["id"])["status"] == "forgotten"
