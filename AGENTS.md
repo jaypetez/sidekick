@@ -114,7 +114,7 @@ Shared by `post_init` (Telegram) and `_run_web_only()` (`bot=None`):
 - `allowlist.py` — Telegram/Slack user allowlists. **Closed by default**: an empty `TELEGRAM_ALLOWED_USER_IDS` / `SLACK_ALLOWED_USER_IDS` rejects everyone.
 - `ratelimit.py` — token-bucket limiter (`SIDEKICK_RATE_LIMIT_*`), keyed per user on Telegram and Slack and per client address on web `POST /chat`.
 - `logging_setup.py` — log filter (messages and tracebacks) and uncaught-exception hook that redact tokens, keys and secrets; `mask_url_credentials()` for URLs shown to people or put in error messages.
-- `telegram_format.py` — MarkdownV2 escaping with a plaintext fallback.
+- `telegram_format.py` — MarkdownV2 escaping with a plaintext fallback, and splitting of text over Telegram's 4096-character limit.
 - `util.py` — `run_sync`, `watch_task` (logs crashes of background tasks), `slack_configured`, `is_loopback_host`.
 - `init_cli.py` — `sidekick-init`; `webhook_cli.py` — `sidekick-webhook`.
 

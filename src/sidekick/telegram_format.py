@@ -10,6 +10,9 @@ Strategy: flat-escape every outbound message and try MarkdownV2. If
 Telegram still rejects it (rare — usually unmatched code fences from
 the LLM), retry as plain text. The user always sees *something*.
 
+Text over Telegram's message limit is split first, and each part gets its
+own escape and fallback, so a split can never land inside an escape.
+
 Refining the escape to leave legitimate fenced code blocks intact is a
 wishlist follow-up.
 """
@@ -19,7 +22,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from telegram.constants import ParseMode
+from telegram.constants import MessageLimit, ParseMode
 from telegram.error import BadRequest
 from telegram.helpers import escape_markdown
 
@@ -38,20 +41,48 @@ def escape_v2(text: str) -> str:
     return escape_markdown(text, version=2)
 
 
+def split_message(text: str, limit: int = MessageLimit.MAX_TEXT_LENGTH) -> list[str]:
+    """Split plain ``text`` into parts Telegram accepts as single messages.
+
+    Breaks at the last paragraph, line or word boundary in the second half of
+    each part, and mid-word only when there is none. Length is counted in
+    UTF-16 code units (how Telegram measures entities), which is never less
+    than the number of characters. The limit applies after entity parsing, so
+    escaping the parts afterwards doesn't push them over it.
+    """
+    parts: list[str] = []
+    while True:
+        end = units = 0
+        for ch in text:
+            units += 2 if ch > "\uffff" else 1
+            if units > limit:
+                break
+            end += 1
+        if end == len(text):
+            break
+        for sep in ("\n\n", "\n", " "):
+            cut = text.rfind(sep, end // 2, end + len(sep))
+            if cut > 0:
+                break
+        else:
+            cut, sep = end, ""
+        parts.append(text[:cut])
+        text = text[cut + len(sep) :]
+    parts.append(text)
+    # Telegram rejects blank messages.
+    return [part for part in parts if part.strip()] or [text]
+
+
 async def send_safe(bot: Bot, chat_id: int, text: str, **kwargs: Any) -> Message:
     """Send ``text`` as MarkdownV2 with a plain-text fallback.
 
-    Returns the resulting :class:`telegram.Message`. ``kwargs`` are
-    forwarded to :meth:`Bot.send_message` (e.g. ``disable_notification``).
+    Long text goes out as several messages; returns the last resulting
+    :class:`telegram.Message`. ``kwargs`` are forwarded to
+    :meth:`Bot.send_message` (e.g. ``disable_notification``).
     """
-    escaped = escape_v2(text)
-    try:
-        return await bot.send_message(
-            chat_id=chat_id, text=escaped, parse_mode=ParseMode.MARKDOWN_V2, **kwargs
-        )
-    except BadRequest:
-        logger.warning("Telegram rejected MarkdownV2 message; resending as plain text")
-        return await bot.send_message(chat_id=chat_id, text=text, **kwargs)
+    for part in split_message(text):
+        sent = await send_markdown_v2(bot, chat_id, escape_v2(part), plain_text=part, **kwargs)
+    return sent
 
 
 async def send_markdown_v2(
@@ -74,10 +105,16 @@ async def send_markdown_v2(
 
 
 async def reply_safe(message: Message, text: str, **kwargs: Any) -> Message:
-    """Reply to ``message`` using MarkdownV2, falling back to plain text."""
-    escaped = escape_v2(text)
-    try:
-        return await message.reply_text(text=escaped, parse_mode=ParseMode.MARKDOWN_V2, **kwargs)
-    except BadRequest:
-        logger.warning("Telegram rejected MarkdownV2 reply; resending as plain text")
-        return await message.reply_text(text=text, **kwargs)
+    """Reply to ``message`` using MarkdownV2, falling back to plain text.
+
+    Long text goes out as several replies; returns the last one.
+    """
+    for part in split_message(text):
+        try:
+            sent = await message.reply_text(
+                text=escape_v2(part), parse_mode=ParseMode.MARKDOWN_V2, **kwargs
+            )
+        except BadRequest:
+            logger.warning("Telegram rejected MarkdownV2 reply; resending as plain text")
+            sent = await message.reply_text(text=part, **kwargs)
+    return sent
