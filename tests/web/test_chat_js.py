@@ -20,7 +20,11 @@ _HARNESS = """
 const [detail, typed] = JSON.parse(process.argv[2]);
 const handlers = {};
 const input = { value: typed };
-const messages = { scrollTop: 0, scrollHeight: 500 };
+let empty = { remove: () => (empty = null) };
+const messages = {
+  scrollTop: 0, scrollHeight: 500,
+  querySelector: (sel) => (sel === ".chat-empty" ? empty : null),
+};
 const status = { dataset: {}, textContent: "" };
 const form = { elements: { message: input }, addEventListener: (n, f) => (handlers[n] = f) };
 globalThis.document = {
@@ -32,7 +36,7 @@ handlers["htmx:beforeRequest"]({ detail });
 handlers["htmx:afterRequest"]({ detail });
 console.log(JSON.stringify({
   input: input.value, scrollTop: messages.scrollTop,
-  error: status.textContent, kind: status.dataset.kind,
+  error: status.textContent, kind: status.dataset.kind, showsEmptyText: empty !== null,
 }));
 """
 
@@ -63,7 +67,16 @@ def _after_request(
 
 def test_success_clears_input_and_scrolls(tmp_path):
     state = _after_request(tmp_path, 200)
+    del state["showsEmptyText"]
     assert state == {"input": "", "scrollTop": 500, "error": "", "kind": ""}
+
+
+def test_empty_chat_text_goes_with_the_first_message(tmp_path):
+    assert _after_request(tmp_path, 200)["showsEmptyText"] is False
+
+
+def test_empty_chat_text_stays_after_a_failure(tmp_path):
+    assert _after_request(tmp_path, 500)["showsEmptyText"] is True
 
 
 def test_success_keeps_text_typed_while_waiting(tmp_path):

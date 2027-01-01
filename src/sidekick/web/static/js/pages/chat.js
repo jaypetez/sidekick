@@ -34,6 +34,7 @@ form.addEventListener("htmx:beforeRequest", () => setError(""));
 form.addEventListener("htmx:afterRequest", (event) => {
   const { successful, xhr, requestConfig } = event.detail;
   if (successful) {
+    messages.querySelector(".chat-empty")?.remove();
     // Keep anything typed while the reply was on its way.
     const input = form.elements["message"];
     if (input.value === requestConfig.parameters.message) input.value = "";
