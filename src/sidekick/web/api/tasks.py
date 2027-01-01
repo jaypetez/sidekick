@@ -76,10 +76,12 @@ async def delete_item(request: web.Request) -> web.Response:
 async def clear_completed(request: web.Request) -> web.Response:
     list_name = request.match_info["list_name"]
     try:
-        await tasks_service.clear_completed(_store(request), list_name)
+        result = await tasks_service.clear_completed(_store(request), list_name)
     except Exception as exc:
         logger.exception("clear_completed failed for list %s", list_name)
         return error("store_error", redact_error(exc), status=502)
+    if "error" in result:
+        return error("not_found", result["error"], status=404)
     return ok({"list_name": list_name})
 
 

@@ -43,8 +43,9 @@ async def delete_item(store: Any, list_name: str, title: str) -> dict[str, Any]:
     return dict(result)
 
 
-async def clear_completed(store: Any, list_name: str) -> None:
-    await run_sync(store.clear_completed, {"list_name": list_name})
+async def clear_completed(store: Any, list_name: str) -> dict[str, Any]:
+    result = await run_sync(store.clear_completed, {"list_name": list_name})
+    return dict(result)
 
 
 async def delete_list(store: Any, list_name: str) -> dict[str, Any]:
