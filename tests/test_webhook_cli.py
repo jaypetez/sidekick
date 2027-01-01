@@ -45,6 +45,43 @@ def test_register_creates_subscription_and_sets_calendar_default(env, capsys):
     assert load_webhook_secret() == "whsec_abc"
 
 
+def test_register_keeps_id_and_secret_when_calendar_update_fails(env, capsys):
+    from chronary import APIConnectionError
+
+    from sidekick.webhooks import load_webhook_secret
+
+    client = MagicMock()
+    client.webhooks.create.return_value = SimpleNamespace(id="wh_1", secret="whsec_abc")
+    client.calendars.update.side_effect = APIConnectionError("calendar not found")
+
+    assert _run(["register", "--url", URL], client) == 1
+
+    out = capsys.readouterr().out
+    assert "CHRONARY_WEBHOOK_ID=wh_1" in out
+    assert "calendar not found" in out
+    assert "whsec_abc" not in out
+    assert load_webhook_secret() == "whsec_abc"
+
+
+def test_register_prints_id_when_secret_cannot_be_saved(env, monkeypatch, capsys):
+    monkeypatch.setattr(webhook_cli, "write_private_file", MagicMock(side_effect=OSError("full")))
+    client = MagicMock()
+    client.webhooks.create.return_value = SimpleNamespace(id="wh_1", secret="whsec_abc")
+    with pytest.raises(OSError, match="full"):
+        _run(["register", "--url", URL], client)
+    assert "Registered webhook wh_1" in capsys.readouterr().out
+
+
+def test_register_creates_nothing_without_a_config_dir(env, monkeypatch, tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("")
+    monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(blocker / "sub"))
+    client = MagicMock()
+    with pytest.raises(OSError):
+        _run(["register", "--url", URL], client)
+    client.webhooks.create.assert_not_called()
+
+
 @pytest.mark.parametrize("url", ["http://hooks.example.com/webhooks/chronary", "not a url"])
 def test_register_requires_https(env, url):
     client = MagicMock()
