@@ -73,13 +73,15 @@ async def test_valid_bearer_write_skips_csrf(auth_client, bot_data):
 
 
 @pytest.mark.asyncio
-async def test_wrong_bearer_write_still_needs_csrf(auth_client):
+async def test_wrong_bearer_write_is_an_auth_error(auth_client):
+    """Not a CSRF error, which would hide the real problem."""
     resp = await auth_client.post(
         "/api/chat/reset",
         json={},
         headers={"Authorization": "Bearer wrong"},
     )
-    assert resp.status == 403
+    assert resp.status == 401
+    assert (await resp.json())["error"]["code"] == "unauthorized"
 
 
 @pytest.mark.asyncio
@@ -91,3 +93,39 @@ async def test_bearer_ignored_for_csrf_when_auth_disabled(aiohttp_client, bot_da
         "/api/chat/reset", json={}, headers={"Authorization": "Bearer anything"}
     )
     assert resp.status == 403
+
+
+def _check_envelope(resp, body, code):
+    assert resp.content_type == "application/json"
+    assert body["data"] is None
+    assert body["error"]["code"] == code
+    assert body["error"]["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/api/tasks", "/api/no-such-route"])
+async def test_api_401_uses_the_envelope(auth_client, path):
+    resp = await auth_client.get(path)
+    assert resp.status == 401
+    assert resp.headers["WWW-Authenticate"] == 'Bearer realm="sidekick"'
+    assert resp.headers["X-Content-Type-Options"] == "nosniff"
+    _check_envelope(resp, await resp.json(), "unauthorized")
+
+
+@pytest.mark.asyncio
+async def test_api_403_and_421_use_the_envelope(aiohttp_client, bot_data, monkeypatch):
+    monkeypatch.delenv("SIDEKICK_WEB_AUTH_TOKEN", raising=False)
+    client = await aiohttp_client(make_app(bot_data=bot_data))
+    resp = await client.post("/api/chat/reset", json={})
+    assert resp.status == 403
+    _check_envelope(resp, await resp.json(), "forbidden")
+    resp = await client.get("/api/tasks", headers={"Host": "evil.example"})
+    assert resp.status == 421
+    _check_envelope(resp, await resp.json(), "unrecognized_host")
+
+
+@pytest.mark.asyncio
+async def test_html_errors_are_not_enveloped(auth_client):
+    resp = await auth_client.post("/chat", data={"text": "hi"})
+    assert resp.status == 401
+    assert resp.content_type == "text/plain"

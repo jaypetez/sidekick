@@ -23,6 +23,7 @@ from aiohttp import web
 from aiohttp_session import get_session
 
 from . import csrf
+from .api.envelope import from_http_error
 from .auth import (
     LOOPBACK_HOSTS,
     constant_time_equals,
@@ -87,6 +88,24 @@ def allowed_hosts() -> frozenset[str]:
     extra = os.getenv("SIDEKICK_WEB_ALLOWED_HOSTS", "")
     configured = {h.strip().lower() for h in extra.split(",") if h.strip()}
     return LOOPBACK_HOSTS | configured
+
+
+@web.middleware
+async def api_errors_middleware(
+    request: web.Request,
+    handler: Callable[[web.Request], Awaitable[web.StreamResponse]],
+) -> web.StreamResponse:
+    """Give ``/api/*`` the JSON envelope for errors raised by the middlewares below.
+
+    The ``/api`` sub-app wraps its own errors, but a request refused for its
+    Host, login or CSRF token never gets that far.
+    """
+    try:
+        return await handler(request)
+    except web.HTTPException as exc:
+        if exc.status < 400 or not request.path.startswith("/api/"):
+            raise
+        return from_http_error(exc)
 
 
 @web.middleware
