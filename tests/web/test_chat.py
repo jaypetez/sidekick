@@ -163,6 +163,24 @@ def test_history_pairs_skips_tool_only_turns():
     assert pairs == [{"user": "list groceries", "assistant": "Nothing on it."}]
 
 
+def test_history_pairs_hides_the_placeholder_after_an_answer():
+    """An answer written next to a tool call, then a turn that ended with no text."""
+    from sidekick.services.chat import history_pairs
+
+    agent = MagicMock()
+    agent.conversation_history = {
+        CHAT_ID: [
+            {"role": "user", "content": "what's on friday?"},
+            {"role": "assistant", "content": [{"type": "text", "text": "dentist"}]},
+            {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]},
+            {"role": "assistant", "content": "(no response)"},
+        ]
+    }
+    expected = [{"user": "what's on friday?", "assistant": "dentist"}]
+    assert _history_pairs(agent) == expected
+    assert history_pairs(agent, chat_id=CHAT_ID) == expected
+
+
 def test_history_pairs_handles_dict_content_blocks():
     """Some history records use dict-shaped blocks instead of SimpleNamespace."""
     agent = SimpleNamespace(

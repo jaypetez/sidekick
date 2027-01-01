@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from ..agent import NO_RESPONSE
 from ..util import run_sync
 
 # Fixed chat id for the local web/CLI chat surface. Keeps history out of
@@ -41,7 +42,7 @@ def history_pairs(agent: Any, *, chat_id: str = DEFAULT_CHAT_ID) -> list[dict[st
             if text and current_user is not None:
                 pairs.append({"user": current_user, "assistant": text})
                 current_user = None
-            elif text:
+            elif text and text != NO_RESPONSE:  # it follows the answer already shown
                 pairs.append({"user": "", "assistant": text})
     return pairs
 
