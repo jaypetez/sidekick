@@ -16,6 +16,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import runtime_config
+from ..calendar.chronary import MAX_EVENTS
 from ..util import run_sync
 
 UPDATABLE_FIELDS = ("summary", "description", "location", "start_datetime", "end_datetime")
@@ -23,9 +24,12 @@ CLEARABLE_FIELDS = ("description", "location")
 
 
 async def list_events(
-    provider: Any, *, days: int = 14, max_results: int = 50
+    provider: Any, *, days: int = 14, max_results: int = MAX_EVENTS
 ) -> list[dict[str, Any]]:
-    """List upcoming events in the next ``days`` days (clamped to 1..90)."""
+    """List upcoming events in the next ``days`` days (clamped to 1..90).
+
+    A list of ``max_results`` events may have been cut short.
+    """
     days = max(1, min(days, 90))
     # "Today" in the user's timezone, not the server's (a container runs on
     # UTC, so evenings in the Americas would start the window a day late).

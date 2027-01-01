@@ -7,6 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
+from sidekick.calendar.chronary import MAX_EVENTS
 from sidekick.web import make_app
 
 
@@ -236,3 +237,17 @@ async def test_provider_errors_are_redacted(cal_client, calendar_provider, path,
     shown = f"{resp.reason} {await resp.text()}"
     assert "Bearer [REDACTED]" in shown
     assert "FAKEVALUE" not in shown
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("count", "truncated"), [(80, False), (MAX_EVENTS, True)])
+async def test_index_shows_all_events_or_says_truncated(
+    cal_client, calendar_provider, count, truncated
+):
+    calendar_provider.list_events.side_effect = lambda args: [
+        {"id": f"evt_{i}", "summary": f"Event {i}.", "start": "2026-05-24T09:00:00-05:00"}
+        for i in range(count)
+    ][: args["max_results"]]
+    body = await (await cal_client.get("/events?days=90")).text()
+    assert f"Event {count - 1}." in body
+    assert ("There may be more" in body) is truncated

@@ -19,6 +19,7 @@ import aiohttp_jinja2
 from aiohttp import web
 
 from ... import runtime_config, timefmt
+from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
 from ..helpers import run_sync
 
@@ -48,7 +49,11 @@ async def index(request: web.Request) -> dict[str, Any]:
     try:
         events = await run_sync(
             provider.list_events,
-            {"start_date": start.isoformat(), "end_date": end.isoformat(), "max_results": 50},
+            {
+                "start_date": start.isoformat(),
+                "end_date": end.isoformat(),
+                "max_results": MAX_EVENTS,
+            },
         )
     except Exception as exc:
         logger.exception("list_events failed")
@@ -60,7 +65,14 @@ async def index(request: web.Request) -> dict[str, Any]:
             tz_name,
             all_day=bool(event.get("all_day")),
         )
-    return {"events": events, "days": days, "tz": tz_name, "error": None}
+    return {
+        "events": events,
+        "days": days,
+        "tz": tz_name,
+        "error": None,
+        # The provider stops at MAX_EVENTS without saying if there were more.
+        "truncated": len(events) >= MAX_EVENTS,
+    }
 
 
 async def create(request: web.Request) -> web.Response:

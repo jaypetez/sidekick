@@ -229,6 +229,16 @@ def test_events_list_passes_days_query(capsys):
     assert "days=7" in str(requests[0].url)
 
 
+def test_events_list_warns_when_truncated(capsys):
+    for truncated in (True, False):
+        code, _ = _run(
+            ["events", "list"],
+            response_data={"events": [{"id": "evt_1"}], "days": 14, "truncated": truncated},
+        )
+        assert code == 0
+        assert ("more events" in capsys.readouterr().err) is truncated
+
+
 def test_settings_test_llm_renders_reply(capsys):
     code, _ = _run(
         ["settings", "test-llm"],
