@@ -5,6 +5,7 @@ mapping between Anthropic-shape and Ollama-shape is what matters for
 keeping agent.py's tool-use loop functional.
 """
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -209,6 +210,33 @@ async def test_chat_wraps_connection_error_in_runtime_error():
 
     with pytest.raises(RuntimeError, match="Ollama call failed"):
         await llm.chat(system="x", messages=[], tools=[])
+
+
+@pytest.mark.asyncio
+async def test_server_that_never_answers_times_out(aiohttp_server, monkeypatch):
+    """Through the real ollama library, which sets no timeout of its own."""
+    from aiohttp import web
+
+    from sidekick.llm import ollama as ollama_module
+
+    release = asyncio.Event()
+
+    async def silent(_request):
+        await release.wait()
+        return web.Response()
+
+    app = web.Application()
+    app.router.add_post("/api/chat", silent)
+    server = await aiohttp_server(app)
+    monkeypatch.setattr(ollama_module, "REPLY_TIMEOUT_SECONDS", 0.1)
+    client = OllamaClient(model="m", base_url=str(server.make_url("")))
+    try:
+        with pytest.raises(RuntimeError, match="timed out"):
+            await asyncio.wait_for(
+                client.chat(system="s", messages=[{"role": "user", "content": "x"}], tools=[]), 5
+            )
+    finally:
+        release.set()
 
 
 @pytest.mark.asyncio

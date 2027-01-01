@@ -1,5 +1,6 @@
 """Tests for the SidekickAgent tool-use loop and reminder dispatch."""
 
+import asyncio
 import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -339,8 +340,6 @@ async def test_failure_mid_tool_exchange_leaves_history_untouched():
 @pytest.mark.asyncio
 async def test_concurrent_turns_on_one_chat_do_not_interleave():
     """Two overlapping messages on one chat run one after the other."""
-    import asyncio
-
     gate = asyncio.Event()
     calls: list[str] = []
 
@@ -371,8 +370,6 @@ async def test_concurrent_turns_on_one_chat_do_not_interleave():
 @pytest.mark.asyncio
 async def test_reset_during_turn_wins():
     """/reset while a turn is in flight must not be undone by that turn."""
-    import asyncio
-
     gate = asyncio.Event()
 
     async def chat(**kwargs):
@@ -393,6 +390,28 @@ async def test_reset_during_turn_wins():
     gate.set()
     await task
     assert 42 not in agent.conversation_history
+
+
+@pytest.mark.asyncio
+async def test_reset_frees_a_chat_whose_turn_is_stuck():
+    llm = MagicMock()
+    never = asyncio.Event()
+
+    async def chat(*, messages, **_kwargs):
+        if messages[-1]["content"] == "stuck":
+            await never.wait()
+        return _text_response("Hello!")
+
+    llm.chat = chat
+    agent = _make_agent(llm=llm)
+    stuck = asyncio.create_task(agent.process_message(42, "stuck"))
+    await asyncio.sleep(0)
+    agent.clear_history(42)
+
+    assert await asyncio.wait_for(agent.process_message(42, "hi"), 2) == "Hello!"
+    never.set()
+    await stuck
+    assert [m["content"] for m in agent.conversation_history[42] if m["role"] == "user"] == ["hi"]
 
 
 @pytest.mark.asyncio

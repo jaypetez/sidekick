@@ -6,11 +6,13 @@ do the right routing, calling `agent.clear_history`, `agent.set_personality`,
 `agent.process_message`, etc.
 """
 
+import asyncio
 import os
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from telegram import User
 from telegram.error import TimedOut
 
 # bot.py reads env at import; provide a dummy token so import succeeds even when
@@ -157,6 +159,70 @@ async def test_handle_message_survives_failed_typing_indicator():
 
 
 @pytest.mark.asyncio
+async def test_stuck_turn_blocks_neither_other_chats_nor_shutdown(monkeypatch):
+    monkeypatch.setattr(bot_module, "TURN_SHUTDOWN_GRACE_SECONDS", 0.05)
+    answered = asyncio.Event()
+
+    async def process_message(chat_id, text):
+        if chat_id == 1:
+            await asyncio.Event().wait()  # an LLM server that never answers
+        answered.set()
+        return "ok"
+
+    agent = MagicMock(process_message=process_message)
+    context = _make_context(agent)
+    app = (
+        bot_module.Application.builder()
+        .application_class(bot_module.SidekickApplication)
+        .token("123:test-token-not-real")
+        .concurrent_updates(True)
+        .build()
+    )
+    app.bot._bot_user = User(id=1, first_name="Sidekick", is_bot=True)  # as after get_me
+    context.bot_data = app.bot_data
+    app.bot_data["agent"] = agent
+    stuck, other = _make_update(chat_id=1), _make_update(chat_id=2)
+
+    async def process_update(update):
+        await bot_module.handle_message(update, context)
+
+    with (
+        patch.object(type(app), "process_update", lambda self, update: process_update(update)),
+        patch.object(type(app), "_check_initialized", lambda self: None),
+    ):
+        await app.start()
+        await app.update_queue.put(stuck)
+        await app.update_queue.put(other)
+        await asyncio.wait_for(answered.wait(), 2)
+        await asyncio.wait_for(app.stop(), 2)
+
+    assert "shutting down" in stuck.message.reply_text.await_args.args[0]
+
+
+@pytest.mark.asyncio
+async def test_quick_messages_reach_the_agent_in_order():
+    """The typing indicator is a network call, so it can finish in any order."""
+    seen = []
+
+    async def process_message(chat_id, text):
+        seen.append(text)
+        return "ok"
+
+    context = _make_context(MagicMock(process_message=process_message))
+    delays = iter([0.05, 0])
+
+    async def typing(**_kwargs):
+        await asyncio.sleep(next(delays))
+
+    context.bot.send_chat_action = typing
+    await asyncio.gather(
+        bot_module.handle_message(_make_update(message_text="first"), context),
+        bot_module.handle_message(_make_update(message_text="second"), context),
+    )
+    assert seen == ["first", "second"]
+
+
+@pytest.mark.asyncio
 async def test_handle_message_skips_when_no_text():
     update = _make_update(message_text=None)
     agent = MagicMock()
@@ -202,7 +268,9 @@ def test_main_builds_application_and_starts_polling(monkeypatch):
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "test-token-not-real")
     fake_app = MagicMock()
     fake_builder = MagicMock()
+    fake_builder.application_class.return_value = fake_builder
     fake_builder.token.return_value = fake_builder
+    fake_builder.concurrent_updates.return_value = fake_builder
     fake_builder.post_init.return_value = fake_builder
     fake_builder.post_shutdown.return_value = fake_builder
     fake_builder.build.return_value = fake_app
