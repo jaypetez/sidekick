@@ -220,6 +220,18 @@ async def test_bad_request_mid_turn_does_not_rerun_tools():
 
 
 @pytest.mark.asyncio
+async def test_bad_request_without_history_is_raised():
+    """With no earlier turns there is no history to blame, so callers see the error."""
+    llm = MagicMock()
+    llm.chat = AsyncMock(
+        side_effect=anthropic.BadRequestError(message="bad", response=MagicMock(), body=None)
+    )
+    agent = _make_agent(llm=llm)
+    with pytest.raises(anthropic.BadRequestError):
+        await agent.process_message(42, "hi")
+
+
+@pytest.mark.asyncio
 async def test_process_message_restores_history_on_unknown_error():
     llm = MagicMock()
     llm.chat = AsyncMock(side_effect=RuntimeError("boom"))
