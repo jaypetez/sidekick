@@ -128,6 +128,56 @@ async def test_channel_allowlist_permits_listed_channel(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("subtype", ["file_share", "thread_broadcast"])
+async def test_text_of_user_message_subtypes_is_handled(monkeypatch, subtype):
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    default = AsyncMock(return_value="ok")
+    p.register_default_handler(default)
+
+    event = {"subtype": subtype, "text": "add milk", "channel": "C1", "user": "U1"}
+    await on_message(event, AsyncMock())
+    assert default.await_args.args[0].text == "add milk"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"text": ""},
+        {"text": "  "},
+        {"text": None},
+        {},
+        {"subtype": "file_share", "text": "", "files": [{"id": "F1"}]},
+    ],
+)
+async def test_message_without_text_is_explained_not_sent_to_the_agent(monkeypatch, event):
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    default = AsyncMock(return_value="never")
+    p.register_default_handler(default)
+    say = AsyncMock()
+
+    await on_message({**event, "channel": "C1", "user": "U1"}, say)
+    default.assert_not_awaited()
+    say.assert_awaited_once()
+    assert "only read text" in say.await_args.kwargs["text"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("subtype", ["channel_join", "message_changed", "message_deleted"])
+async def test_system_messages_get_no_reply(monkeypatch, subtype):
+    monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
+    p = SlackPlatform()
+    on_message = _capture_on_message(p)
+    say = AsyncMock()
+    await on_message({"subtype": subtype, "text": "x", "channel": "C1", "user": "U1"}, say)
+    say.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_rate_limit_blocks_excess_messages(monkeypatch):
     monkeypatch.setenv("SLACK_ALLOWED_USER_IDS", "U1")
     monkeypatch.setenv("SIDEKICK_RATE_LIMIT_MAX", "2")
