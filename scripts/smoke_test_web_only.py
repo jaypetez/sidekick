@@ -31,7 +31,9 @@ import urllib.request
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-BASE_URL = "http://127.0.0.1:8080"
+PORT = 8080
+BASE_URL = f"http://127.0.0.1:{PORT}"
+READY_TIMEOUT_SECONDS = 30.0
 
 ROUTES = [
     ("/", "Dashboard"),
@@ -65,7 +67,16 @@ def main() -> int:
         return _run(config_dir)
 
 
-def _run(config_dir: str) -> int:
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait()
+
+
+def _bot_env(config_dir: str) -> dict[str, str]:
     env = os.environ.copy()
     env["TELEGRAM_BOT_TOKEN"] = ""
     env["CHRONARY_API_KEY"] = "smoke-test-placeholder"
@@ -75,10 +86,11 @@ def _run(config_dir: str) -> int:
     env["OLLAMA_BASE_URL"] = "http://localhost:1"  # nothing listens here
     env["SIDEKICK_WEB_ENABLED"] = "true"
     env["SIDEKICK_WEB_HOST"] = "127.0.0.1"
-    env["SIDEKICK_WEB_PORT"] = "8080"
-    env.pop("REMINDER_CHAT_ID", None)
-    env.pop("SLACK_BOT_TOKEN", None)
-    env.pop("SLACK_APP_TOKEN", None)
+    env["SIDEKICK_WEB_PORT"] = str(PORT)
+    # Blank, not removed: load_dotenv() would fill a missing one from .env.
+    env["REMINDER_CHAT_ID"] = ""
+    env["SLACK_BOT_TOKEN"] = ""
+    env["SLACK_APP_TOKEN"] = ""
     # Unauthenticated GETs below; a token from .env would turn them into 401s.
     env["SIDEKICK_WEB_AUTH_TOKEN"] = ""
     # Keep the operator's runtime.json (which wins over env) and state files
@@ -91,18 +103,26 @@ def _run(config_dir: str) -> int:
         ("SIDEKICK_RUNTIME_CONFIG", "runtime.json"),
     ):
         env[key] = os.path.join(config_dir, name)
+    return env
 
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "sidekick.bot"],
-        cwd=REPO_ROOT,
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-    )
 
-    # Wait for the dashboard to come up — try /health every 0.5s for 30s.
+def _run(config_dir: str) -> int:
+    # Log to a file: reading a pipe blocks until the bot and its MCP subprocess
+    # have both closed it, and a full pipe would stall the bot.
+    log_path = Path(config_dir) / "bot.log"
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "sidekick.bot"],
+            cwd=REPO_ROOT,
+            env=_bot_env(config_dir),
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
+
+    # Wait for the dashboard to come up — try /health every 0.5s.
     ready = False
-    for _ in range(60):
+    deadline = time.monotonic() + READY_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
         try:
             with urllib.request.urlopen(f"{BASE_URL}/health", timeout=1.0):
                 ready = True
@@ -114,9 +134,9 @@ def _run(config_dir: str) -> int:
 
     failures: list[str] = []
     if not ready:
-        out = proc.stdout.read().decode("utf-8", errors="replace") if proc.stdout else ""
+        _stop(proc)
+        out = log_path.read_text(encoding="utf-8", errors="replace")
         print("Bot failed to come up. Recent logs:\n" + out[-3000:])
-        proc.kill()
         return 1
 
     try:
@@ -147,11 +167,7 @@ def _run(config_dir: str) -> int:
         # agent — no smoke equivalent here since we don't have a live LLM.
 
     finally:
-        proc.terminate()
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.kill()
+        _stop(proc)
 
     if failures:
         print("\nFailures:")
