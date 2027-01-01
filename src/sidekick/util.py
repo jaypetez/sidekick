@@ -27,8 +27,12 @@ def web_auth_token() -> str | None:
 
 
 def web_bind() -> tuple[str, int]:
-    """Dashboard bind ``(host, port)``. Raises ``ValueError`` on a non-integer port."""
-    return os.getenv("SIDEKICK_WEB_HOST", "127.0.0.1"), int(os.getenv("SIDEKICK_WEB_PORT", "8080"))
+    """Dashboard bind ``(host, port)``. Raises ``ValueError`` on a non-integer port.
+
+    Blank counts as unset: an empty host would listen on every interface.
+    """
+    host = os.getenv("SIDEKICK_WEB_HOST", "").strip() or "127.0.0.1"
+    return host, int(os.getenv("SIDEKICK_WEB_PORT", "").strip() or "8080")
 
 
 def slack_configured() -> bool:

@@ -27,6 +27,12 @@ def test_default_base_url_fallback(monkeypatch):
     assert default_base_url() == "http://127.0.0.1:8080"
 
 
+def test_default_base_url_ignores_a_blank_port(monkeypatch):
+    monkeypatch.delenv("SIDEKICK_API_URL", raising=False)
+    monkeypatch.setenv("SIDEKICK_WEB_PORT", "")
+    assert default_base_url() == "http://127.0.0.1:8080"
+
+
 def test_get_unwraps_envelope_data(make_client):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json=envelope_ok({"value": 42}))
