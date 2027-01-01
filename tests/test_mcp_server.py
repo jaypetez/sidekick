@@ -66,6 +66,18 @@ def test_timezone_passed_by_sidekick_wins_over_a_pending_change(monkeypatch):
         assert MCPServer().timezone == "Europe/Paris"
 
 
+@pytest.mark.asyncio
+async def test_tools_say_that_an_all_day_end_is_exclusive():
+    server = MCPServer().server
+    result = await server.request_handlers[types.ListToolsRequest](
+        types.ListToolsRequest(method="tools/list")
+    )
+    tools = {t.name: t for t in result.root.tools}
+    for name in ("create_event", "update_event"):
+        end = tools[name].inputSchema["properties"]["end_datetime"]["description"]
+        assert "day after" in end, name
+
+
 def test_find_free_time_delegates_to_calendar():
     server = _make_server()
     server._calendar = MagicMock()
