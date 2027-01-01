@@ -106,6 +106,11 @@ async def chronary(request: web.Request) -> web.StreamResponse:
         logger.info("Chronary delivery %s ignored: pre-event reminders off", notice.delivery_id)
         return web.json_response({"status": "disabled"})
 
+    if runtime_config.pre_event_source() != "webhook" and not notice.is_test:
+        # The 5-minute check announces events now; this would be a second alert.
+        logger.info("Chronary delivery %s ignored: the source is polling", notice.delivery_id)
+        return web.json_response({"status": "disabled"})
+
     if notice.all_day and not notice.is_test:
         # Its start is midnight UTC, which is some other time here, and "starts in
         # 30 minutes" means nothing for a birthday. Polling skips these too.
@@ -143,7 +148,8 @@ async def _deliver(bot_data: dict[str, Any], notice: ReminderNotice) -> None:
         # Checked before every attempt: alerts can be turned off while a retry
         # waits. `sidekick-webhook test` must arrive either way.
         lead_time = runtime_config.get_int("PRE_EVENT_REMINDER_MINUTES", 30) or 0
-        if (pre_event_paused() or lead_time <= 0) and not notice.is_test:
+        off = pre_event_paused() or lead_time <= 0 or runtime_config.pre_event_source() != "webhook"
+        if off and not notice.is_test:
             logger.info("Pre-event reminders are off; event %s not announced", notice.event_id)
             return
         # Formatted on every attempt: the wording can depend on the time.

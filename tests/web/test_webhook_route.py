@@ -27,6 +27,7 @@ def webhook_env(monkeypatch):
     monkeypatch.setenv("CHRONARY_CALENDAR_ID", CALENDAR_ID)
     monkeypatch.setenv("REMINDER_CHAT_ID", "-100123")
     monkeypatch.setenv("TIMEZONE", "UTC")
+    monkeypatch.setenv("PRE_EVENT_SOURCE", "webhook")
 
 
 @pytest.fixture
@@ -129,6 +130,20 @@ async def test_all_day_events_are_not_announced(hook_client, bot, start, end, an
     assert resp.status == 200
     await _drain(hook_client)
     assert bot.send_message.await_count == announced
+
+
+@pytest.mark.asyncio
+async def test_webhook_stays_quiet_while_polling_is_on(hook_client, bot):
+    """Both would announce the same event."""
+    runtime_config.set_value("PRE_EVENT_SOURCE", "poll")
+    resp = await _post(hook_client, delivery_id="whd_poll")
+    assert resp.status == 200  # acknowledged, so Chronary doesn't retry it
+    await _drain(hook_client)
+    bot.send_message.assert_not_awaited()
+
+    await _post(hook_client, delivery_id="whd_poll_test", test=True)
+    await _drain(hook_client)
+    bot.send_message.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -289,6 +304,7 @@ async def test_secret_file_fallback(aiohttp_client, bot_data, bot, monkeypatch, 
     monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(tmp_path))
     monkeypatch.setenv("CHRONARY_CALENDAR_ID", CALENDAR_ID)
     monkeypatch.setenv("REMINDER_CHAT_ID", "-100123")
+    monkeypatch.setenv("PRE_EVENT_SOURCE", "webhook")
     (tmp_path / "chronary_webhook.secret").write_text(SECRET + "\n")
     client = await _make_client(aiohttp_client, bot_data)
     resp = await _post(client)
