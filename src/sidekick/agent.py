@@ -279,7 +279,7 @@ class SidekickAgent:
 
     @property
     def timezone(self) -> str:
-        """Effective timezone, read live so settings-page edits apply immediately."""
+        """Timezone in effect; a settings-page edit applies after a restart."""
         return runtime_config.timezone_name()
 
     async def load_tools(self) -> None:

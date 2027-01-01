@@ -324,6 +324,8 @@ async def _bootstrap_services(bot_data: dict[str, Any], bot: Bot | None) -> None
     # Read by services/system.py for the dashboard's uptime + platform status.
     bot_data["started_at"] = datetime.now(UTC)
     bot_data["telegram_enabled"] = bot is not None
+    # Before anything reads it: a later TIMEZONE edit waits for a restart.
+    runtime_config.pin_timezone()
 
     if bot is not None:
         warn_if_empty(_telegram_allowlist(), TELEGRAM_ALLOWED_ENV)

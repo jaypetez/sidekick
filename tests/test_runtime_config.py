@@ -179,6 +179,17 @@ def test_timezone_name_prefers_overlay(monkeypatch):
     assert runtime_config.timezone_name() == "Asia/Tokyo"
 
 
+def test_pinned_timezone_ignores_later_changes(monkeypatch):
+    monkeypatch.setenv("TIMEZONE", "UTC")
+    runtime_config.set_value("TIMEZONE", "America/Chicago")
+    runtime_config.pin_timezone()
+    runtime_config.set_value("TIMEZONE", "Asia/Tokyo")
+    assert runtime_config.timezone_name() == "America/Chicago"
+    assert runtime_config.get("TIMEZONE") == "Asia/Tokyo"  # what Settings shows
+    runtime_config.unset("TIMEZONE")
+    assert runtime_config.timezone_name() == "America/Chicago"
+
+
 def test_default_path_honors_config_dir(monkeypatch, tmp_path):
     monkeypatch.delenv("SIDEKICK_RUNTIME_CONFIG", raising=False)
     monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(tmp_path / "cfg"))
