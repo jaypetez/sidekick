@@ -26,6 +26,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
+from chronary import ChronaryError
 from dotenv import load_dotenv
 
 from . import runtime_config
@@ -72,8 +73,25 @@ def cmd_register(client: Any, args: argparse.Namespace) -> int:
         )
         return 2
 
+    secret_path = secret_file_path()
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+
     webhook = client.webhooks.create(url=url, events=[REMINDER_EVENT_TYPE])
     webhook_id, secret = _get(webhook, "id"), _get(webhook, "secret")
+    # The subscription is live from here on. Print its id and store the secret
+    # before anything else can fail: without the id it can't be deleted, and
+    # Chronary returns the secret exactly once.
+    print(f"Registered webhook {webhook_id} -> {url}")
+
+    # Stored owner-only rather than printed, so it never ends up in scrollback
+    # or logs; the server reads this file when CHRONARY_WEBHOOK_SECRET is unset.
+    write_private_file(secret_path, str(secret).encode("utf-8"))
+    print(f"Signing secret saved to {secret_path} (mode 0600).")
+    print()
+    print("Add this to your .env:")
+    print(f"  CHRONARY_WEBHOOK_ID={webhook_id}")
+    print()
+    print("Then restart Sidekick and set PRE_EVENT_SOURCE=webhook (settings page or .env).")
 
     minutes = runtime_config.get_int("PRE_EVENT_REMINDER_MINUTES", 30) or 0
     calendar_id = os.getenv("CHRONARY_CALENDAR_ID", "").strip()
@@ -81,23 +99,16 @@ def cmd_register(client: Any, args: argparse.Namespace) -> int:
         # Chronary fires one event.reminder per offset; make the calendar
         # default match Sidekick's lead time (events without their own
         # `reminders` inherit it).
-        client.calendars.update(calendar_id, default_reminders=[minutes])
+        print()
+        try:
+            client.calendars.update(calendar_id, default_reminders=[minutes])
+        except ChronaryError as exc:
+            print(f"Could not set the default reminder on calendar {calendar_id}: {exc}")
+            print("The webhook above is registered, but its reminders won't use your lead time.")
+            print("To start over: add the id to .env, run `sidekick-webhook delete`, remove the")
+            print("id, check CHRONARY_CALENDAR_ID, and run register again.")
+            return 1
         print(f"Calendar {calendar_id}: default reminder set to {minutes} minutes.")
-
-    # Chronary returns the signing secret exactly once. Store it owner-only
-    # rather than printing it, so it never ends up in scrollback or logs;
-    # the server reads this file when CHRONARY_WEBHOOK_SECRET is unset.
-    secret_path = secret_file_path()
-    secret_path.parent.mkdir(parents=True, exist_ok=True)
-    write_private_file(secret_path, str(secret).encode("utf-8"))
-
-    print(f"Registered webhook {webhook_id} -> {url}")
-    print(f"Signing secret saved to {secret_path} (mode 0600).")
-    print()
-    print("Add this to your .env:")
-    print(f"  CHRONARY_WEBHOOK_ID={webhook_id}")
-    print()
-    print("Then restart Sidekick and set PRE_EVENT_SOURCE=webhook (settings page or .env).")
     return 0
 
 
