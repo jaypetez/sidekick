@@ -32,7 +32,7 @@ from dotenv import load_dotenv
 
 from . import runtime_config
 from .web.auth import write_private_file
-from .webhooks import REMINDER_EVENT_TYPE, WEBHOOK_PATH, secret_file_path
+from .webhooks import REMINDER_EVENT_TYPE, WEBHOOK_PATH, secret_file_path, secret_owner_path
 
 ClientFactory = Callable[[str], Any]
 
@@ -88,6 +88,7 @@ def cmd_register(client: Any, args: argparse.Namespace) -> int:
     # Stored owner-only rather than printed, so it never ends up in scrollback
     # or logs; the server reads this file when CHRONARY_WEBHOOK_SECRET is unset.
     write_private_file(secret_path, str(secret).encode("utf-8"))
+    write_private_file(secret_owner_path(), str(webhook_id).encode("utf-8"))
     print(f"Signing secret saved to {secret_path} (mode 0600).")
     print()
     print("Add this to your .env:")
@@ -173,7 +174,18 @@ def cmd_test(
 def cmd_delete(client: Any, _args: argparse.Namespace) -> int:
     webhook_id = _require_env("CHRONARY_WEBHOOK_ID")
     client.webhooks.delete(webhook_id)
+    try:
+        owner = secret_owner_path().read_text(encoding="utf-8").strip()
+    except OSError:
+        owner = ""  # registered by a version that didn't note it
+    if owner and owner != webhook_id:
+        # `register --force` replaced the secret; the old webhook's is gone already.
+        print(f"Deleted webhook {webhook_id}.")
+        print(f"Kept the stored signing secret: it belongs to webhook {owner}.")
+        print(f"If .env still has the old id, set CHRONARY_WEBHOOK_ID={owner}")
+        return 0
     secret_file_path().unlink(missing_ok=True)
+    secret_owner_path().unlink(missing_ok=True)
     print(f"Deleted webhook {webhook_id} and its stored signing secret.")
     print("Remove CHRONARY_WEBHOOK_ID (and CHRONARY_WEBHOOK_SECRET, if you set it) from .env")
     print("and set PRE_EVENT_SOURCE=poll so the 5-minute check takes over again.")
