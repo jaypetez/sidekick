@@ -438,6 +438,24 @@ async def _send_missed_notice(agent: "SidekickAgent", reminder: dict[str, Any]) 
         logger.exception("Failed to send missed-reminder notice to chat %s", chat_id)
 
 
+def _drop_fired_one_off(reminder_id: str, run_at: str | None) -> None:
+    """Remove a one-off's entry, unless it was rescheduled since ``run_at`` fired."""
+    with _file_lock:
+        try:
+            reminders = _read_reminders_file()
+        except RemindersFileError:
+            logger.exception("Could not drop reminder %s", reminder_id)
+            return
+        for r in reminders:
+            if isinstance(r, dict) and r.get("id") == reminder_id:
+                if r["schedule"].get("run_at") != run_at:
+                    logger.info("One-off reminder %s fired and was rescheduled", reminder_id)
+                    return
+                _drop_reminders({reminder_id})
+                logger.info("One-off reminder %s fired and was removed", reminder_id)
+                return
+
+
 def _build_trigger(
     schedule: dict[str, Any], tz: str, *, allow_past: bool = False
 ) -> CronTrigger | IntervalTrigger | DateTrigger:
@@ -490,11 +508,15 @@ def _register_job(
         _build_trigger(schedule, tz, allow_past=one_off),
         args=[agent, reminder["message"]],
         # A one-off removes its own entry from the file once it has fired.
-        kwargs={"reminder_id": reminder["id"]} if one_off else {},
+        kwargs={"reminder_id": reminder["id"], "run_at": schedule["run_at"]} if one_off else {},
         id=reminder["id"],
         name=reminder.get("message", "Custom reminder"),
         replace_existing=True,
         misfire_grace_time=MISFIRE_GRACE_SECONDS,
+        # A one-off moved to a time that comes while it is still being delivered
+        # must run too: APScheduler drops a job over the limit for good. Recurring
+        # reminders skip the overlapping run and wait for the next one.
+        max_instances=10 if one_off else 1,
     )
 
 
@@ -506,7 +528,10 @@ _REMINDER_CHAT_ID: str = "__sidekick_reminder__"
 
 
 async def send_custom_reminder(
-    agent: "SidekickAgent", message: str, reminder_id: str | None = None
+    agent: "SidekickAgent",
+    message: str,
+    reminder_id: str | None = None,
+    run_at: str | None = None,
 ) -> None:
     """Process a reminder through the agent so Claude can call tools.
 
@@ -515,16 +540,17 @@ async def send_custom_reminder(
     to REMINDER_CHAT_ID. Falls back to sending the raw message if agent
     processing fails or produces no text (or is cut off before any).
 
-    ``reminder_id`` is passed only for one-off reminders: their entry is
-    removed from the file after this run, whether or not delivery worked
-    (APScheduler has already dropped the job itself).
+    ``reminder_id`` and ``run_at`` are passed only for one-off reminders:
+    their entry is removed from the file after this run, whether or not
+    delivery worked (APScheduler has already dropped the job itself). If the
+    entry no longer says ``run_at``, the reminder was rescheduled while this
+    run was being delivered, so it is kept.
     """
     try:
         await _deliver_custom_reminder(agent, message)
     finally:
         if reminder_id is not None:
-            _drop_reminders({reminder_id})
-            logger.info("One-off reminder %s fired and was removed", reminder_id)
+            _drop_fired_one_off(reminder_id, run_at)
 
 
 async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None:

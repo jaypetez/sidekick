@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 import pytest
-from apscheduler.events import EVENT_JOB_MISSED
+from apscheduler.events import EVENT_JOB_EXECUTED, EVENT_JOB_MISSED
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
@@ -86,7 +86,7 @@ def test_add_one_off_persists_resolved_time_and_schedules_job(tmp_reminders_file
     assert _saved(tmp_reminders_file) == [r]
     job = scheduler.get_job(r["id"])
     assert isinstance(job.trigger, DateTrigger)
-    assert job.kwargs == {"reminder_id": r["id"]}
+    assert job.kwargs == {"reminder_id": r["id"], "run_at": stored["run_at"]}
 
 
 def test_add_past_one_off_saves_nothing(tmp_reminders_file, scheduler):
@@ -160,7 +160,7 @@ async def test_fired_one_off_removes_itself(tmp_reminders_file, monkeypatch):
     )
     agent = _agent()
 
-    await reminders.send_custom_reminder(agent, "a", reminder_id="once")
+    await reminders.send_custom_reminder(agent, "a", reminder_id="once", run_at="2999-01-01")
 
     agent.bot.send_message.assert_awaited_once()
     assert [r["id"] for r in _saved(tmp_reminders_file)] == ["keep"]
@@ -173,9 +173,92 @@ async def test_fired_one_off_is_removed_even_when_undeliverable(tmp_reminders_fi
         [{"id": "once", "message": "a", "schedule": {"type": "date", "run_at": "2999-01-01"}}]
     )
 
-    await reminders.send_custom_reminder(_agent(), "a", reminder_id="once")
+    await reminders.send_custom_reminder(_agent(), "a", reminder_id="once", run_at="2999-01-01")
 
     assert _saved(tmp_reminders_file) == []
+
+
+@pytest.mark.asyncio
+async def test_reschedule_during_delivery_survives(tmp_reminders_file, monkeypatch):
+    """Regression: the cleanup after delivery deleted the new schedule from the file."""
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    agent = _agent()
+    started, finish = asyncio.Event(), asyncio.Event()
+
+    async def slow_turn(*_args):
+        started.set()
+        await finish.wait()
+        return "Time to move the laundry."
+
+    agent.process_message = slow_turn
+    sched = AsyncIOScheduler(timezone="UTC")
+    done = asyncio.Event()
+    sched.add_listener(lambda _event: done.set(), EVENT_JOB_EXECUTED)
+    sched.start()
+    try:
+        soon = _local(timedelta(milliseconds=200))
+        r = reminders.add_reminder(
+            sched, agent, "laundry", None, None, chat_id=1, run_at=soon.isoformat()
+        )
+        await asyncio.wait_for(started.wait(), 5)
+
+        later = _local(timedelta(days=1)).isoformat()
+        reminders.update_reminder(sched, agent, r["id"], run_at=later)
+        finish.set()
+        await asyncio.wait_for(done.wait(), 5)
+
+        agent.bot.send_message.assert_awaited_once()
+        assert [e["schedule"]["run_at"] for e in _saved(tmp_reminders_file)] == [later]
+        assert sched.get_job(r["id"]) is not None
+    finally:
+        sched.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+async def test_reschedule_that_comes_due_during_delivery_is_sent(tmp_reminders_file, monkeypatch):
+    """Regression: the second run was skipped, leaving an entry that never fires."""
+    monkeypatch.setenv("REMINDER_CHAT_ID", "123")
+    agent = _agent()
+    first_started, second_started, finish = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def slow_turn(*_args):
+        (second_started if first_started.is_set() else first_started).set()
+        await finish.wait()
+        return "Time to move the laundry."
+
+    agent.process_message = slow_turn
+    sched = AsyncIOScheduler(timezone="UTC")
+    runs: list[object] = []
+    done = asyncio.Event()
+
+    def _on_run(event):
+        runs.append(event)
+        if len(runs) == 2:
+            done.set()
+
+    sched.add_listener(_on_run, EVENT_JOB_EXECUTED)
+    sched.start()
+    try:
+        soon = _local(timedelta(milliseconds=200)).isoformat()
+        r = reminders.add_reminder(sched, agent, "laundry", None, None, chat_id=1, run_at=soon)
+        await asyncio.wait_for(first_started.wait(), 5)
+
+        again = _local(timedelta(milliseconds=200)).isoformat()
+        reminders.update_reminder(sched, agent, r["id"], run_at=again)
+        await asyncio.wait_for(second_started.wait(), 5)
+        finish.set()
+        await asyncio.wait_for(done.wait(), 5)
+
+        assert agent.bot.send_message.await_count == 2
+        assert _saved(tmp_reminders_file) == []
+        assert reminders.get_all_reminders(sched) == []
+    finally:
+        sched.shutdown(wait=False)
+
+
+def test_recurring_reminders_do_not_overlap(tmp_reminders_file, scheduler):
+    r = reminders.add_reminder(scheduler, MagicMock(), "daily", 9, 0, chat_id=1)
+    assert scheduler.get_job(r["id"]).max_instances == 1
 
 
 @pytest.mark.asyncio
