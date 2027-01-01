@@ -24,10 +24,17 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import io
+import re
 import shutil
 import subprocess  # nosec B404 - runs git/gitleaks with fixed argument lists
 import sys
 from pathlib import Path
+
+try:
+    from dotenv import dotenv_values
+except ImportError:  # copied to a host without the bot's Python environment
+    dotenv_values = None
 
 # Values shorter than this are too likely to match by accident ("true", ports).
 MIN_VALUE_LEN = 12
@@ -80,17 +87,32 @@ def _git(*args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _parse_env(path: Path) -> dict[str, str]:
-    values: dict[str, str] = {}
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+def _parse_env(path: Path) -> dict[str, set[str]]:
+    """Map each variable to the forms of its value to look for.
+
+    That is the value the bot loads (python-dotenv) plus the value as written,
+    which differs when it has escapes or ``${VAR}``, and is all there is when
+    python-dotenv is missing or rejects the line.
+    """
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    written: dict[str, str] = {}
+    for raw in text.splitlines():
         line = raw.strip()
         if not line or line.startswith("#") or "=" not in line:
             continue
         key, _, value = line.partition("=")
         key = key.removeprefix("export ").strip()
-        value = value.strip().strip("'\"")
-        if value:
-            values[key] = value
+        quoted = re.match(r"""\s*(['"])((?:\\.|(?!\1)[^\\])*)\1""", value)
+        if quoted:
+            written[key] = quoted[2]
+        else:
+            written[key] = re.sub(r"\s+#.*", "", value).strip().strip("'\"")
+    loaded = dotenv_values(stream=io.StringIO(text)) if dotenv_values else {}
+    values: dict[str, set[str]] = {}
+    for source in (written, loaded):
+        for key, parsed in source.items():
+            if parsed:
+                values.setdefault(key, set()).add(parsed)
     return values
 
 
@@ -126,21 +148,31 @@ def gitleaks_scan() -> int:
 
 
 def known_value_scan(env_files: list[Path]) -> int:
-    candidates: dict[str, str] = {}
+    candidates: dict[str, set[str]] = {}
+    if dotenv_values is None:
+        print("[2/3] python-dotenv not installed - values spanning several lines are not checked")
     for env_file in env_files:
         if not env_file.is_file():
             print(f"[2/3] {env_file}: not found, skipped")
             continue
-        for key, value in _parse_env(env_file).items():
-            if _looks_secret(key, value):
-                candidates[f"{env_file.name}:{key}"] = value
+        for key, values in _parse_env(env_file).items():
+            secrets = {value for value in values if _looks_secret(key, value)}
+            if secrets:
+                candidates.setdefault(f"{env_file.name}:{key}", set()).update(secrets)
     if not candidates:
         print("[2/3] known-value scan: no real-looking values to check")
         return 0
     problems = 0
-    for label, value in sorted(candidates.items()):
-        tracked = _git("grep", "-l", "-F", "-e", value).stdout.split()
-        commits = _git("log", "--all", "--format=%h", "-S", value).stdout.split()
+    for label, values in sorted(candidates.items()):
+        tracked: list[str] = []
+        commits: list[str] = []
+        for value in sorted(values):
+            # git grep would look for each line on its own, and match every file on
+            # an empty one. The history search takes the value as a whole.
+            if "\n" not in value:
+                tracked += _git("grep", "-l", "-F", "-e", value).stdout.split()
+            commits += _git("log", "--all", "--format=%h", "-S", value).stdout.split()
+        tracked, commits = list(dict.fromkeys(tracked)), list(dict.fromkeys(commits))
         if tracked or commits:
             problems += 1
             where = ", ".join(tracked) or "-"
