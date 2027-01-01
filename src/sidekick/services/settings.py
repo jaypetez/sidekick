@@ -69,8 +69,8 @@ async def update(
 ) -> dict[str, Any]:
     """Apply a batch of settings changes.
 
-    Every value is validated *before* anything is written, so a bad key or
-    value rejects the whole batch instead of leaving it half-applied.
+    All or nothing: a bad key or value, or a failed write to disk, rejects the
+    whole batch instead of leaving it half-applied.
     Empty-string values mean "remove the override" (so a user can clear an
     API key from the UI by submitting an empty field). A URL sent back exactly
     as shown, with its credentials masked, is left as it is and not listed in
@@ -81,16 +81,7 @@ async def update(
     saved but no LLM client could be built from it.
     """
     changes = {k: v for k, v in changes.items() if not runtime_config.is_masked_current(k, v)}
-    for key, value in changes.items():
-        runtime_config.validate(key, value)
-
-    applied: list[str] = []
-    for key, value in changes.items():
-        if value == "":
-            runtime_config.unset(key)
-        else:
-            runtime_config.set_value(key, value)
-        applied.append(key)
+    runtime_config.update(changes)
 
     llm_reloaded = False
     llm_error: str | None = None
@@ -101,8 +92,8 @@ async def update(
         llm_reloaded = llm_error is None
 
     restart_required = sorted(runtime_config.RESTART_REQUIRED_KEYS & changes.keys())
-    # Even if a value is the same as before: an earlier save may have failed
-    # after storing it but before the job was updated.
+    # Even if a value is the same as before, so saving again also repairs a job
+    # that is out of step with the saved settings.
     reminder_keys = _REMINDER_KEYS & changes.keys()
     if scheduler is not None and reminder_keys:
         from ..reminders import apply_builtin_settings
@@ -111,7 +102,7 @@ async def update(
         restart_required = sorted(set(restart_required) | set(pending))
 
     return {
-        "applied": applied,
+        "applied": list(changes),
         "llm_reloaded": llm_reloaded,
         "llm_error": llm_error,
         "restart_required": restart_required,

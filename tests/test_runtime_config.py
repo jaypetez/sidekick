@@ -192,6 +192,19 @@ def test_persist_leaves_no_temp_files(isolated_runtime_config):
     assert leftovers == [Path(isolated_runtime_config).name]
 
 
+@pytest.fixture
+def unwritable(monkeypatch):
+    """Make every write to runtime.json fail, as on a full disk."""
+
+    def _fail(_src, _dst):
+        raise OSError("No space left on device")
+
+    def _break() -> None:
+        monkeypatch.setattr("sidekick.runtime_config.os.replace", _fail)
+
+    return _break
+
+
 @pytest.mark.parametrize(
     "save",
     [
@@ -310,6 +323,40 @@ def test_file_with_utf8_bom_is_read(isolated_runtime_config):
     Path(isolated_runtime_config).write_text('{"CLAUDE_MODEL": "m"}', encoding="utf-8-sig")
     runtime_config.reset_cache()
     assert runtime_config.get("CLAUDE_MODEL") == "m"
+
+
+@pytest.mark.parametrize(
+    "save",
+    [
+        lambda: runtime_config.set_value("CLAUDE_MODEL", "new"),
+        lambda: runtime_config.unset("CLAUDE_MODEL"),
+        lambda: runtime_config.update({"OLLAMA_MODEL": "new", "CLAUDE_MODEL": ""}),
+    ],
+    ids=["set_value", "unset", "update"],
+)
+def test_failed_write_changes_nothing(monkeypatch, unwritable, save):
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    runtime_config.set_value("CLAUDE_MODEL", "old")
+    unwritable()
+    with pytest.raises(OSError, match="No space left"):
+        save()
+    assert runtime_config.get("CLAUDE_MODEL") == "old"
+    assert runtime_config.get("OLLAMA_MODEL") is None
+
+
+def test_update_sets_and_removes_in_one_write(isolated_runtime_config):
+    runtime_config.set_value("CLAUDE_MODEL", "old")
+    runtime_config.update({"OLLAMA_MODEL": "new", "CLAUDE_MODEL": "", "TIMEZONE": ""})
+    assert json.loads(Path(isolated_runtime_config).read_text()) == {"OLLAMA_MODEL": "new"}
+    assert runtime_config.source("CLAUDE_MODEL") != "override"
+
+
+def test_update_with_unchanged_values_restores_a_missing_file(isolated_runtime_config):
+    path = Path(isolated_runtime_config)
+    runtime_config.update({"CLAUDE_MODEL": "m"})
+    path.unlink()
+    runtime_config.update({"CLAUDE_MODEL": "m"})
+    assert json.loads(path.read_text()) == {"CLAUDE_MODEL": "m"}
 
 
 def test_source_reports_override_env_and_default(monkeypatch):

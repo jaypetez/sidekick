@@ -707,28 +707,19 @@ async def test_half_failed_change_leaves_job_matching_saved_state(start_bot, mon
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("writes_before_failure", [0, 1])
-async def test_retrying_a_failed_settings_save_updates_the_job(
-    start_bot, monkeypatch, writes_before_failure
-):
+async def test_retrying_a_failed_settings_save_updates_the_job(start_bot, monkeypatch):
     """Regression: the retry saw an unchanged value and left the job at the old time."""
     from sidekick import runtime_config
     from sidekick.services import settings as settings_service
 
     scheduler = start_bot()
     changes = {"MORNING_REMINDER_TIME": "06:00", "PRE_EVENT_REMINDER_MINUTES": "45"}
-    real_persist = runtime_config._persist
-    writes = 0
 
-    def fills_up(overlay):
-        nonlocal writes
-        if writes >= writes_before_failure:
-            raise OSError("disk full")
-        writes += 1
-        real_persist(overlay)
+    def disk_full(_overlay):
+        raise OSError("disk full")
 
     with monkeypatch.context() as broken:
-        broken.setattr(runtime_config, "_persist", fills_up)
+        broken.setattr(runtime_config, "_persist", disk_full)
         with pytest.raises(OSError):
             await settings_service.update(changes, scheduler=scheduler)
 
