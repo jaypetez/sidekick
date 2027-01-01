@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -90,3 +91,17 @@ def test_comment_after_an_empty_value_is_not_a_secret(scan, scanner, monkeypatch
         monkeypatch.setattr(scanner, "dotenv_values", None)
     problems, _ = scan("NAME=   # get this from the console\n", "# get this from the console")
     assert problems == 0
+
+
+def test_unclosed_quote_with_many_escapes_is_parsed_quickly(tmp_path):
+    env_file = tmp_path / "test.env"
+    env_file.write_text('NAME="' + r"\a" * 200 + "\n", encoding="utf-8")
+    code = (
+        "import importlib.util, pathlib, sys\n"
+        "spec = importlib.util.spec_from_file_location('s', sys.argv[1])\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+        "assert 'NAME' in module._parse_env(pathlib.Path(sys.argv[2]))\n"
+    )
+    # A separate process, because a runaway regex can't be interrupted in this one.
+    subprocess.run([sys.executable, "-c", code, str(SCRIPT), str(env_file)], check=True, timeout=20)

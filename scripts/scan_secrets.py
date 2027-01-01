@@ -102,7 +102,7 @@ def _parse_env(path: Path) -> dict[str, set[str]]:
             continue
         key, _, value = line.partition("=")
         key = key.removeprefix("export ").strip()
-        quoted = re.match(r"""\s*(['"])((?:\\.|(?!\1).)*)\1""", value)
+        quoted = re.match(r"""\s*(['"])((?:\\.|(?!\1)[^\\])*)\1""", value)
         if quoted:
             written[key] = quoted[2]
         else:
