@@ -95,6 +95,7 @@ def bot_data() -> dict[str, Any]:
         "scheduler": scheduler,
         "agent": agent,
         "mcp_task": mcp_task,
+        "mcp_session": MagicMock(connected=True),
     }
 
 

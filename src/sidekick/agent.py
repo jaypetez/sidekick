@@ -20,12 +20,12 @@ from zoneinfo import ZoneInfo
 
 import anthropic
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
-from mcp import ClientSession
 from telegram import Bot
 
 from . import __version__, paths, runtime_config
 from .llm import LLMClient, build_llm_client
 from .logging_setup import redact_error, safe_repr
+from .mcp_client import McpConnection
 from .reminders import (
     add_reminder,
     get_all_reminders,
@@ -253,7 +253,7 @@ def _storable(content: list[Any]) -> list[Any]:
 class SidekickAgent:
     def __init__(
         self,
-        mcp_session: ClientSession,
+        mcp_session: McpConnection,
         scheduler: AsyncIOScheduler | None = None,
         bot: Bot | None = None,
         reminder_chat_id: int | None = None,

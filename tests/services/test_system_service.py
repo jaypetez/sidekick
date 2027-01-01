@@ -29,7 +29,13 @@ def _bot_data(**extra):
     agent.llm = AnthropicClient()
     mcp_task = MagicMock()
     mcp_task.done.return_value = False
-    return {"scheduler": scheduler, "agent": agent, "mcp_task": mcp_task, **extra}
+    return {
+        "scheduler": scheduler,
+        "agent": agent,
+        "mcp_task": mcp_task,
+        "mcp_session": MagicMock(connected=True),
+        **extra,
+    }
 
 
 def _entries():
