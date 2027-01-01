@@ -83,8 +83,9 @@ class ConfigError(ValueError):
 
 DEFAULT_TIMEZONE: Final = "America/Chicago"
 
-# Keys whose new value only takes effect after a process restart (the MCP
-# subprocess and already-registered cron triggers capture them at startup).
+# Keys whose new value only takes effect after a process restart (the calendar
+# providers, the MCP subprocess and registered cron triggers capture TIMEZONE
+# at startup; pin_timezone() holds everything else to the same value).
 RESTART_REQUIRED_KEYS: Final[frozenset[str]] = frozenset({"TIMEZONE"})
 
 _HHMM_RE = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
@@ -105,6 +106,7 @@ _overlay: dict[str, str] | None = None  # lazy-loaded; None means "not yet read"
 # Why the file is damaged, while it still sits at its own path because moving it
 # aside failed. _persist() must not overwrite it.
 _unmoved_damage: str | None = None
+_pinned_timezone: str | None = None  # see pin_timezone()
 
 
 def _load() -> dict[str, str]:
@@ -215,8 +217,22 @@ def get_int(key: str, default: int | None = None) -> int | None:
 
 
 def timezone_name() -> str:
-    """Effective IANA timezone name (overlay → env → America/Chicago)."""
-    return get("TIMEZONE") or DEFAULT_TIMEZONE
+    """IANA timezone name in effect (overlay → env → America/Chicago).
+
+    In the running bot this is the value from startup; ``get("TIMEZONE")``
+    returns the saved one, which may be waiting for a restart.
+    """
+    return _pinned_timezone or get("TIMEZONE") or DEFAULT_TIMEZONE
+
+
+def pin_timezone() -> None:
+    """Hold :func:`timezone_name` at its current value until the process exits.
+
+    Called once at startup, so a saved ``TIMEZONE`` change applies everywhere
+    at the next restart instead of to only some components right away.
+    """
+    global _pinned_timezone
+    _pinned_timezone = get("TIMEZONE") or DEFAULT_TIMEZONE
 
 
 def pre_event_source() -> str:
@@ -424,14 +440,15 @@ def reset_cache() -> None:
 
 
 def use_path(new_path: str | None) -> None:
-    """Swap the persistence path and drop the cache. Test helper.
+    """Swap the persistence path, drop the cache and unpin the timezone. Test helper.
 
     ``None`` restores lazy resolution from the environment.
     """
-    global _path, _overlay
+    global _path, _overlay, _pinned_timezone
     with _lock:
         _path = new_path
         _overlay = None
+        _pinned_timezone = None
 
 
 def current_path() -> str:

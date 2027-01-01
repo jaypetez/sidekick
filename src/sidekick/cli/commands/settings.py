@@ -52,6 +52,8 @@ def _set(client: ApiClient, args: argparse.Namespace) -> None:
     summary = f"Saved {len(data.get('applied', []))} change(s)"
     if data.get("llm_reloaded"):
         summary += " · LLM reloaded"
+    if restart := data.get("restart_required"):
+        summary += f" · restart Sidekick to apply {', '.join(restart)}"
     emit_text(summary)
     if data.get("llm_error"):
         emit_text(f"Warning: the LLM was not reloaded: {data['llm_error']}")

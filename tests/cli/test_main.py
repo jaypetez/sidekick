@@ -144,6 +144,15 @@ def test_settings_set_warns_when_llm_not_reloaded(capsys):
     assert "not reloaded: ANTHROPIC_API_KEY is not set" in out
 
 
+def test_settings_set_prints_restart_notice(capsys):
+    code, _ = _run(
+        ["settings", "set", "TIMEZONE", "Asia/Tokyo"],
+        response_data={"applied": ["TIMEZONE"], "restart_required": ["TIMEZONE"], "settings": {}},
+    )
+    assert code == 0
+    assert "restart Sidekick to apply TIMEZONE" in capsys.readouterr().out
+
+
 def test_chat_send_prints_assistant_reply(capsys):
     code, _ = _run(
         ["chat", "send", "hi"],

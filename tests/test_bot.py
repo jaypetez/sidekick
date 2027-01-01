@@ -18,7 +18,7 @@ from telegram.error import TimedOut
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token-not-real")
 
 from sidekick import bot as bot_module  # noqa: E402
-from sidekick import ratelimit  # noqa: E402
+from sidekick import ratelimit, runtime_config  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -286,6 +286,12 @@ async def test_bootstrap_services_wires_components(monkeypatch):
     assert bot_data["agent"] is fake_agent
     assert "mcp_task" in bot_data
     assert "web_task" in bot_data
+
+    # A TIMEZONE saved while running waits for a restart, so every component
+    # agrees with the calendar providers built at startup.
+    at_startup = runtime_config.timezone_name()
+    runtime_config.set_value("TIMEZONE", "Asia/Tokyo")
+    assert runtime_config.timezone_name() == at_startup != "Asia/Tokyo"
 
 
 @pytest.mark.asyncio
