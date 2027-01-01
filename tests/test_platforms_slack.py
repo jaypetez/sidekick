@@ -200,6 +200,21 @@ async def test_on_message_unescapes_command_arguments(slack_env):
     assert cmd.await_args.args[1] == ["salt", "&", "pepper"]
 
 
+@pytest.mark.parametrize("text", ["&lt;!channel&gt; hi", "/echo &lt;!channel&gt; hi"])
+@pytest.mark.asyncio
+async def test_replies_escape_echoed_mentions(slack_env, text):
+    """Typed "<!channel>" is decoded for the agent, but must not ping when repeated."""
+    p, on_message = _make_platform_with_captured_listener(slack_env)
+    p.register_default_handler(AsyncMock(side_effect=lambda msg: f"*Added* {msg.text} & more"))
+    p.register_command("echo", AsyncMock(side_effect=lambda msg, args: f"*Added* {' '.join(args)}"))
+    say = AsyncMock()
+    await on_message({"text": text, "channel": "C123", "user": "U1"}, say)
+    sent = say.await_args.kwargs["text"]
+    assert sent.startswith("*Added* &lt;!channel&gt; hi")
+    assert "<" not in sent and ">" not in sent
+    assert " & " not in sent
+
+
 @pytest.mark.asyncio
 async def test_on_message_default_handler_exception_yields_apology(slack_env):
     p, on_message = _make_platform_with_captured_listener(slack_env)
@@ -234,6 +249,16 @@ async def test_send_message_strips_prefix_before_posting(slack_env):
     p._app.client.chat_postMessage.assert_awaited_once_with(
         channel="C999", text="hello", mrkdwn=False
     )
+
+
+@pytest.mark.asyncio
+async def test_send_message_escapes_mentions(slack_env):
+    p = SlackPlatform()
+    p._app = MagicMock()
+    p._app.client.chat_postMessage = AsyncMock()
+    await p.send_message("sl:C999", "M&Ms for <@U123>")
+    sent = p._app.client.chat_postMessage.await_args.kwargs["text"]
+    assert sent == "M&amp;Ms for &lt;@U123&gt;"
 
 
 @pytest.mark.asyncio

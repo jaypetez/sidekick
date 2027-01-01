@@ -107,7 +107,7 @@ class SlackPlatform(ChatPlatform):
             raise RuntimeError("SlackPlatform.send_message called before start()")
         await self._app.client.chat_postMessage(
             channel=channel,
-            text=text,
+            text=_escape(text),
             mrkdwn=markdown,
         )
 
@@ -178,7 +178,7 @@ class SlackPlatform(ChatPlatform):
                     )
                     reply = await handler(msg, args)
                     if reply:
-                        await say(text=reply, mrkdwn=True)
+                        await say(text=_escape(reply), mrkdwn=True)
                     return
 
             if self._default_handler is None:
@@ -191,7 +191,7 @@ class SlackPlatform(ChatPlatform):
                 logger.exception("Slack default handler raised for chat %s", chat_id)
                 reply = "Sorry, something went wrong. Please try again."
             if reply:
-                await say(text=reply, mrkdwn=True)
+                await say(text=_escape(reply), mrkdwn=True)
 
 
 def _unescape(text: str) -> str:
@@ -202,6 +202,16 @@ def _unescape(text: str) -> str:
     must be decoded once, not twice.
     """
     return text.replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+
+
+def _escape(text: str) -> str:
+    """Escape outgoing text, so a reply can't ping anyone.
+
+    Replies can repeat what someone typed or stored, and a raw ``<!channel>``
+    or ``<@U123>`` in them is a live mention. Formatting such as ``*bold*`` is
+    unaffected, but ``<url|label>`` links show as typed.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
 def _strip_prefix(chat_id: str) -> str:
