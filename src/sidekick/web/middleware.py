@@ -182,7 +182,7 @@ async def csrf_middleware(
         session = await get_session(request)
         candidate = await _extract_csrf_candidate(request)
         if not csrf.validate_token(session, candidate):
-            logger.warning("CSRF token missing or invalid for %s %s", request.method, request.path)
+            logger.warning("Missing or invalid CSRF token, %s %s", request.method, request.path)
             raise web.HTTPForbidden(reason="CSRF token missing or invalid")
     return await handler(request)
 

@@ -105,8 +105,8 @@ def load_or_create_session_secret() -> bytes:
         if len(raw) >= MIN_SESSION_KEY_MATERIAL_BYTES:
             return hashlib.sha256(raw).digest()
         logger.error(
-            "SIDEKICK_WEB_SESSION_SECRET is shorter than %d bytes and was ignored; "
-            "using the generated secret in web_session.secret instead.",
+            "Ignored SIDEKICK_WEB_SESSION_SECRET, which is shorter than %d bytes; "
+            "using the generated one from web_session.secret.",
             MIN_SESSION_KEY_MATERIAL_BYTES,
         )
 
@@ -118,12 +118,14 @@ def load_or_create_session_secret() -> bytes:
     except FileNotFoundError:
         pass
     except OSError as exc:
-        logger.warning("Could not read web_session.secret (%s); regenerating", exc)
+        logger.warning(
+            "Could not read the key file for web sessions (%s); generating a new one", exc
+        )
 
     secret_path.parent.mkdir(parents=True, exist_ok=True)
     new_secret = secrets.token_urlsafe(48).encode("utf-8")
     write_private_file(secret_path, new_secret)
-    logger.info("Generated new web session secret at %s", secret_path)
+    logger.info("Generated %s, the key that signs web sessions", secret_path)
     return new_secret[:32]
 
 

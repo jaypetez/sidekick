@@ -627,9 +627,8 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
     # impersonate the operator.
     if not is_loopback_host(host) and get_auth_token() is None:
         logger.error(
-            "Refusing to start web dashboard on non-loopback host %r without "
-            "SIDEKICK_WEB_AUTH_TOKEN set. Either bind to 127.0.0.1/localhost/::1 "
-            "or set SIDEKICK_WEB_AUTH_TOKEN to a strong random value.",
+            "Refusing to start web dashboard on non-loopback host %r: give it a strong "
+            "random SIDEKICK_WEB_AUTH_TOKEN, or bind to 127.0.0.1/localhost/::1.",
             host,
         )
         return
@@ -638,7 +637,7 @@ async def _run_web(bot_data: dict[str, Any]) -> None:
     problem = auth_token_problem(token) if token is not None else None
     if problem is not None:
         logger.error(
-            "Refusing to start web dashboard: SIDEKICK_WEB_AUTH_TOKEN is unsafe (%s). "
+            "Refusing to start web dashboard (SIDEKICK_WEB_AUTH_TOKEN): %s. "
             'Generate one with: python -c "import secrets; print(secrets.token_urlsafe(32))"',
             problem,
         )
@@ -796,7 +795,7 @@ def main() -> None:
     install_redacting_excepthook()
     token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
     if not token:
-        logger.info("TELEGRAM_BOT_TOKEN not set — starting in web-only mode")
+        logger.info("Starting in web-only mode (no TELEGRAM_BOT_TOKEN)")
         try:
             asyncio.run(_run_web_only())
         except KeyboardInterrupt:
