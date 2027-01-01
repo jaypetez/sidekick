@@ -168,6 +168,7 @@ def make_app(
     # Created on first webhook delivery unless injected (tests pass an
     # in-memory one); see handlers/webhooks.py.
     app[webhook_handlers.WEBHOOK_LOG_KEY] = webhook_log
+    app.on_cleanup.append(webhook_handlers.cancel_deliveries)
     # Long-term memory (same SQLite file as tasks). None means the memory
     # routes answer 503; production (bot.py) and tests pass one in.
     app[memory.MEMORY_STORE_KEY] = memory_store
