@@ -271,7 +271,6 @@ def test_main_builds_application_and_starts_polling(monkeypatch):
     fake_builder.application_class.return_value = fake_builder
     fake_builder.token.return_value = fake_builder
     fake_builder.concurrent_updates.return_value = fake_builder
-    fake_builder.post_init.return_value = fake_builder
     fake_builder.post_shutdown.return_value = fake_builder
     fake_builder.build.return_value = fake_app
 
@@ -283,6 +282,23 @@ def test_main_builds_application_and_starts_polling(monkeypatch):
     fake_app.add_handler.assert_called()  # CommandHandler + MessageHandler entries
     # bootstrap_retries=-1: a Telegram blip at startup must not crash-loop the bot.
     fake_app.run_polling.assert_called_once_with(drop_pending_updates=True, bootstrap_retries=-1)
+
+
+@pytest.mark.asyncio
+async def test_services_start_once_even_if_telegram_is_unreachable(monkeypatch):
+    bootstrap = AsyncMock()
+    monkeypatch.setattr(bot_module, "_bootstrap_services", bootstrap)
+    app = (
+        bot_module.Application.builder()
+        .application_class(bot_module.SidekickApplication)
+        .token("123:test-token-not-real")
+        .build()
+    )
+    with patch.object(type(app.bot), "initialize", AsyncMock(side_effect=TimedOut())):
+        for _ in range(2):  # PTB's bootstrap retries
+            with pytest.raises(TimedOut):
+                await app.initialize()
+    bootstrap.assert_awaited_once_with(app.bot_data, app.bot)
 
 
 @pytest.mark.asyncio
