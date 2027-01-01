@@ -13,6 +13,15 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 
+class RecurringEventError(ValueError):
+    """A change was refused because it would hit a whole recurring series.
+
+    Every occurrence of a series has the series' event ID, so an ID alone
+    doesn't say whether one occurrence or all of them was meant. Nothing has
+    been changed when this is raised.
+    """
+
+
 class CalendarProvider(ABC):
     @abstractmethod
     def list_events(self, args: dict[str, Any]) -> list[dict[str, Any]]: ...

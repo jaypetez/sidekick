@@ -21,7 +21,7 @@ Ideas for future bot capabilities, roughly ordered by usefulness and ease of imp
 **Status:** Shipped — calendar lives on Chronary.ai via the official Python SDK. Four MCP tools: `list_events`, `create_event`, `update_event`, `delete_event`. First-run bootstrap is `sidekick-init`.
 
 Open follow-ups:
-- **Recurring events.** Sidekick doesn't create recurring series; asked for "every X", it creates individual events. Instances of existing recurring series are listed with their series ID.
+- **Recurring events.** Sidekick doesn't create recurring series; asked for "every X", it creates individual events. Each occurrence of an existing series is listed with its series ID. One occurrence or the whole series can be deleted; edits apply to the whole series only, and only when that is asked for explicitly.
 - **`location` and `attendees`.** Not first-class fields in Chronary — stashed in event `metadata`. Round-trips correctly on list/get.
 
 ---

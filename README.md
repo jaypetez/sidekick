@@ -441,7 +441,7 @@ Sane defaults out of the box, but you own the host. Specifics worth knowing:
 
 ## Known limitations
 
-- **Recurring events**: Sidekick doesn't create recurring series in Chronary. Asked for *"every X"*, it creates individual events. Instances of recurring series that already exist in Chronary are listed with their series ID.
+- **Recurring events**: Sidekick doesn't create recurring series in Chronary. Asked for *"every X"*, it creates individual events. Each occurrence of a series that already exists in Chronary is listed, and you can delete one occurrence or the whole series. Edits always apply to the whole series, so Sidekick changes a single occurrence by deleting it and creating a new event.
 - **`location` and `attendees` on events** are stored in Chronary's `metadata` field (they aren't first-class fields). They round-trip correctly on list and get.
 - **Reminders are Telegram-only** for now, so they don't fire in web-only mode.
 - **WhatsApp is not built.** The `ChatPlatform` abstraction is ready for another adapter; there's just no implementation yet.

@@ -10,7 +10,9 @@ and writes the IDs to ~/.config/sidekick/config.json (and prints them
 so you can drop them into .env).
 
 Known feature gaps vs Google Calendar:
-- Recurring events: not documented in Chronary's REST surface.
+- Recurring events: existing series are listed one occurrence at a time,
+  but ``create_event`` can't make a series. Chronary can cancel a single
+  occurrence; editing always applies to the whole series.
 - `location` and `attendees`: not first-class fields. We stash them
   in the event's `metadata` dict so they round-trip via Chronary
   without data loss, and surface back on list/get.
@@ -22,13 +24,16 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import runtime_config, timefmt
-from .base import CalendarProvider
+from .base import CalendarProvider, RecurringEventError
 
 # list_events: default and hard cap on events returned, and the page size
 # requested from the API while following pages.
 DEFAULT_MAX_EVENTS = 100
 MAX_EVENTS = 250
 PAGE_SIZE = 100
+# Chronary expands recurring series over at most 366 days per query. One day
+# less leaves room for the offset between local and UTC day boundaries.
+MAX_LIST_DAYS = 365
 
 # find_free_time: defaults, and bounds that keep one call (and its answer)
 # small. The search window defaults to waking hours: "when am I free?"
@@ -93,6 +98,9 @@ class ChronaryProvider(CalendarProvider):
         end_date = args["end_date"]
         max_results = max(1, min(int(args.get("max_results") or DEFAULT_MAX_EVENTS), MAX_EVENTS))
 
+        if (_parse_date(end_date) - _parse_date(start_date)).days >= MAX_LIST_DAYS:
+            raise ValueError(f"list at most {MAX_LIST_DAYS} days at a time")
+
         tz = ZoneInfo(self.timezone)
         first = datetime.strptime(start_date, "%Y-%m-%d")
         last = datetime.strptime(end_date, "%Y-%m-%d")
@@ -116,6 +124,9 @@ class ChronaryProvider(CalendarProvider):
         # follow ``offset`` until we have ``max_results`` or everything. Taking
         # only the first page silently truncated "what's on this month?".
         # ``offset`` counts what the API sent, not what survived the day filter.
+        #
+        # ``expand`` turns a recurring series into its occurrences. Without it
+        # the API returns one event per series, at the first occurrence only.
         events: list[Any] = []
         offset = 0
         while len(events) < max_results:
@@ -125,6 +136,7 @@ class ChronaryProvider(CalendarProvider):
                 start_before=start_before,
                 limit=PAGE_SIZE,
                 offset=offset or None,
+                expand=True,
             )
             # Plain lists are accepted for the older test doubles.
             page = list(result.data) if hasattr(result, "data") else list(result)
@@ -168,6 +180,11 @@ class ChronaryProvider(CalendarProvider):
 
     def update_event(self, args: dict[str, Any]) -> dict[str, Any]:
         event_id = args["event_id"]
+        # Read it first: a PATCH always edits a whole recurring series, and
+        # Chronary replaces ``metadata`` wholesale, so that needs merging.
+        existing = self.client.events.get(calendar_id=self.calendar_id, event_id=event_id)
+        if _is_series(existing):
+            self._check_series_update(existing, args)
         kwargs: dict[str, Any] = {}
         if "summary" in args:
             kwargs["title"] = args["summary"]
@@ -183,10 +200,6 @@ class ChronaryProvider(CalendarProvider):
         if "end_datetime" in args:
             kwargs["end_time"] = _normalize_event_datetime(args["end_datetime"], self.timezone)
         if "location" in args or "attendees" in args:
-            # Merge into metadata. We don't fetch the existing event first
-            # because Chronary's PATCH semantics replace metadata wholesale
-            # only if `metadata` is included; partial updates need a read.
-            existing = self.client.events.get(calendar_id=self.calendar_id, event_id=event_id)
             metadata = dict(_attr(existing, "metadata") or {})
             if "location" in args:
                 metadata["location"] = args["location"]
@@ -197,7 +210,56 @@ class ChronaryProvider(CalendarProvider):
         updated = self.client.events.update(
             calendar_id=self.calendar_id, event_id=event_id, **kwargs
         )
-        return _event_to_dict(updated, self.timezone)
+        result = _event_to_dict(updated, self.timezone)
+        # Moving a series can undo cancellations of single occurrences.
+        dropped = _attr(updated, "dropped_exdates")
+        if isinstance(dropped, list) and dropped:
+            result["dropped_cancellations"] = [_iso_utc(d) for d in dropped]
+        return result
+
+    def _check_series_update(self, series: Any, args: dict[str, Any]) -> None:
+        """Refuse an edit of a recurring series that isn't clearly meant for all of it."""
+        title = _attr(series, "title")
+        if args.get("whole_series") is not True:
+            raise RecurringEventError(
+                f"'{title}' is a recurring series, and an edit changes every occurrence. "
+                "Nothing was changed. To change one occurrence, delete it by its "
+                "occurrence_start and create a new event. To change them all, set "
+                "whole_series to true."
+            )
+        if "start_datetime" not in args and "end_datetime" not in args:
+            return
+        # The series starts at start_time, so a later occurrence's date here
+        # would drop every occurrence before it.
+        tz = ZoneInfo(self.timezone)
+        all_day = bool(_attr(series, "all_day", False))
+        old_start = _parse_instant(_attr(series, "start_time"))
+        first_day = old_start.astimezone(UTC if all_day else tz).date()
+        start, end = args.get("start_datetime"), args.get("end_datetime")
+        if all_day and not all(_is_all_day_value(t) for t in (start, end) if t):
+            # Chronary would snap the time to a whole day, maybe the next one.
+            raise RecurringEventError(
+                f"'{title}' is an all-day series, so give plain dates (YYYY-MM-DD), not times. "
+                "Nothing was changed."
+            )
+        if not start or not end or _local_date(start[:10] if all_day else start, tz) != first_day:
+            raise RecurringEventError(
+                f"New times for the series '{title}' must be those of its first occurrence, "
+                f"on {first_day.isoformat()}: give start_datetime and end_datetime for that "
+                "date. Nothing was changed."
+            )
+        if all_day:
+            return
+        # The end of a later occurrence would stretch every one of them.
+        new_length = _parse_instant(_normalize_event_datetime(end, self.timezone)) - _parse_instant(
+            _normalize_event_datetime(start, self.timezone)
+        )
+        old_length = _parse_instant(_attr(series, "end_time")) - old_start
+        if new_length > max(old_length, timedelta(days=1)):
+            raise RecurringEventError(
+                f"That end would make every occurrence of '{title}' last {new_length}. Give the "
+                f"end of its first occurrence, on {first_day.isoformat()}. Nothing was changed."
+            )
 
     def _all_day_for_update(self, event_id: str, times: list[str]) -> bool:
         """Whether an event given these new start/end values is all-day.
@@ -221,6 +283,35 @@ class ChronaryProvider(CalendarProvider):
 
     def delete_event(self, args: dict[str, Any]) -> dict[str, Any]:
         event_id = args["event_id"]
+        occurrence_start = args.get("occurrence_start")
+        whole_series = args.get("whole_series") is True
+        if occurrence_start:
+            if whole_series:
+                raise RecurringEventError(
+                    "Give either occurrence_start or whole_series, not both. Nothing was deleted."
+                )
+            if "T" not in occurrence_start:
+                raise RecurringEventError(
+                    "occurrence_start must be the exact value from the event list. "
+                    "Nothing was deleted."
+                )
+            occurrence_start = _normalize_event_datetime(occurrence_start, self.timezone)
+            self.client.events.delete(
+                calendar_id=self.calendar_id, event_id=event_id, occurrence_start=occurrence_start
+            )
+            return {
+                "status": "deleted",
+                "event_id": event_id,
+                "occurrence_start": occurrence_start,
+            }
+        if not whole_series:
+            existing = self.client.events.get(calendar_id=self.calendar_id, event_id=event_id)
+            if _is_series(existing):
+                raise RecurringEventError(
+                    f"'{_attr(existing, 'title')}' is a recurring series. Nothing was deleted. "
+                    "To delete one occurrence, give its occurrence_start from the event list. "
+                    "To delete them all, set whole_series to true."
+                )
         self.client.events.delete(calendar_id=self.calendar_id, event_id=event_id)
         return {"status": "deleted", "event_id": event_id}
 
@@ -312,6 +403,26 @@ def _is_utc_midnight(value: str) -> bool:
     return value.endswith(("T00:00:00Z", "T00:00:00+00:00"))
 
 
+def _parse_date(value: str) -> date:
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def _local_date(value: str, tz: ZoneInfo) -> date:
+    """The local date of an ISO date or datetime given by the user."""
+    dt = datetime.fromisoformat(value)
+    return (dt.astimezone(tz) if dt.tzinfo is not None else dt).date()
+
+
+def _is_all_day_value(value: str) -> bool:
+    """A plain date, or a date the way ``list_events`` writes all-day events."""
+    return "T" not in value or _is_utc_midnight(value)
+
+
+def _is_series(event: Any) -> bool:
+    rule = _attr(event, "recurrence_rule")
+    return isinstance(rule, str) and bool(rule)
+
+
 def _attr(obj: Any, name: str, default: Any = None) -> Any:
     """SDK responses may be Pydantic models or plain dicts; tolerate both."""
     if isinstance(obj, dict):
@@ -381,6 +492,9 @@ def _event_to_dict(event: Any, tz_name: str) -> dict[str, Any]:
         "status": _attr(event, "status", "confirmed"),
         "all_day": all_day,
         "recurring_event_id": _attr(event, "recurring_event_id"),
+        # Occurrences share the series' id; this is what tells them apart, and
+        # what delete_event needs to cancel just one.
+        "occurrence_start": _iso_utc(_attr(event, "original_start_time")),
     }
 
 

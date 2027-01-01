@@ -3,13 +3,14 @@
 Uses a MagicMock chronary client — no real SDK calls.
 """
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from sidekick.calendar.base import RecurringEventError
 from sidekick.calendar.chronary import ChronaryProvider
 
 
@@ -452,6 +453,199 @@ def test_delete_event_calls_sdk_and_returns_status():
 
     client.events.delete.assert_called_once_with(calendar_id="cal_test", event_id="evt_99")
     assert result == {"status": "deleted", "event_id": "evt_99"}
+
+
+# -------------------------------------------------------------------
+# Recurring series
+# -------------------------------------------------------------------
+
+
+def _series_provider(**overrides):
+    """A weekly class, Tuesdays 4 PM Pacific, that began on Nov 3."""
+    series = {
+        "id": "evt_class",
+        "title": "Pottery",
+        "start_time": "2026-11-04T00:00:00Z",
+        "end_time": "2026-11-04T01:30:00Z",
+        "recurrence_rule": "FREQ=WEEKLY",
+        **overrides,
+    }
+    client = MagicMock()
+    client.events.get.return_value = series
+    client.events.update.return_value = series
+    return _make_provider(client=client, timezone="America/Los_Angeles"), client
+
+
+def test_list_events_expands_recurring_series():
+    provider, client = _series_provider()
+    client.events.list.return_value = [
+        {
+            "id": "evt_class",
+            "title": "Pottery",
+            "start_time": "2026-11-18T01:00:00Z",  # moved an hour later
+            "end_time": "2026-11-18T02:30:00Z",
+            "recurring_event_id": "evt_class",
+            "original_start_time": datetime(2026, 11, 18, tzinfo=UTC),
+        },
+        {"id": "evt_1", "title": "Lunch", "start_time": "2026-11-18T01:00:00Z"},
+    ]
+
+    occurrence, single = provider.list_events(
+        {"start_date": "2026-11-17", "end_date": "2026-11-17"}
+    )
+
+    assert client.events.list.call_args.kwargs["expand"] is True
+    assert occurrence["recurring_event_id"] == "evt_class"
+    assert occurrence["occurrence_start"] == "2026-11-18T00:00:00Z"
+    assert single["occurrence_start"] is None
+
+
+def test_list_events_stays_within_the_expansion_limit():
+    """Chronary expands at most 366 days; the widest range we send must fit."""
+    provider, client = _series_provider()
+    client.events.list.return_value = []
+
+    provider.list_events({"start_date": "2026-01-01", "end_date": "2026-12-31"})
+    kwargs = client.events.list.call_args.kwargs
+    span = datetime.fromisoformat(kwargs["start_before"]) - datetime.fromisoformat(
+        kwargs["start_after"]
+    )
+    assert span <= timedelta(days=366)
+
+    client.events.list.reset_mock()
+    with pytest.raises(ValueError, match="365 days"):
+        provider.list_events({"start_date": "2026-01-01", "end_date": "2027-01-01"})
+    client.events.list.assert_not_called()
+
+
+@pytest.mark.parametrize("extra", [{}, {"whole_series": False}, {"whole_series": "false"}])
+def test_delete_refuses_a_series_unless_told_which_part(extra):
+    provider, client = _series_provider()
+    with pytest.raises(RecurringEventError, match="recurring series"):
+        provider.delete_event({"event_id": "evt_class", **extra})
+    client.events.delete.assert_not_called()
+
+
+def test_delete_one_occurrence():
+    provider, client = _series_provider()
+    result = provider.delete_event(
+        {"event_id": "evt_class", "occurrence_start": "2026-11-17T16:00:00-08:00"}
+    )
+    client.events.delete.assert_called_once_with(
+        calendar_id="cal_test", event_id="evt_class", occurrence_start="2026-11-18T00:00:00Z"
+    )
+    assert result["occurrence_start"] == "2026-11-18T00:00:00Z"
+
+
+def test_delete_whole_series_when_asked():
+    provider, client = _series_provider()
+    provider.delete_event({"event_id": "evt_class", "whole_series": True})
+    client.events.delete.assert_called_once_with(calendar_id="cal_test", event_id="evt_class")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        {"occurrence_start": "2026-11-17"},  # a date doesn't identify an occurrence
+        {"occurrence_start": "2026-11-18T00:00:00Z", "whole_series": True},
+    ],
+)
+def test_delete_refuses_unclear_occurrences(extra):
+    provider, client = _series_provider()
+    with pytest.raises(RecurringEventError):
+        provider.delete_event({"event_id": "evt_class", **extra})
+    client.events.delete.assert_not_called()
+
+
+def test_update_refuses_a_series_unless_told_to_change_all_of_it():
+    provider, client = _series_provider()
+    with pytest.raises(RecurringEventError, match="every occurrence"):
+        provider.update_event({"event_id": "evt_class", "summary": "Ceramics"})
+    client.events.update.assert_not_called()
+
+    provider.update_event({"event_id": "evt_class", "summary": "Ceramics", "whole_series": True})
+    client.events.update.assert_called_once_with(
+        calendar_id="cal_test", event_id="evt_class", title="Ceramics"
+    )
+
+
+@pytest.mark.parametrize(
+    "times",
+    [
+        # A later occurrence's date would drop the occurrences before it.
+        {"start_datetime": "2026-11-17T17:00", "end_datetime": "2026-11-17T18:30"},
+        # Without an end, the old one would stay behind.
+        {"start_datetime": "2026-11-03T17:00"},
+        # A later occurrence's end would make every occurrence two weeks long.
+        {"start_datetime": "2026-11-03T17:00", "end_datetime": "2026-11-17T18:30"},
+        # An end alone could stretch the first occurrence over weeks.
+        {"end_datetime": "2026-11-17T18:30"},
+    ],
+)
+def test_update_refuses_series_times_off_the_first_occurrence(times):
+    provider, client = _series_provider()
+    with pytest.raises(RecurringEventError, match="2026-11-03"):
+        provider.update_event({"event_id": "evt_class", "whole_series": True, **times})
+    client.events.update.assert_not_called()
+
+
+def test_update_moves_a_whole_series_from_its_first_occurrence():
+    provider, client = _series_provider()
+    provider.update_event(
+        {
+            "event_id": "evt_class",
+            "whole_series": True,
+            "start_datetime": "2026-11-03T17:00:00-08:00",
+            "end_datetime": "2026-11-03T18:30:00-08:00",
+        }
+    )
+    kwargs = client.events.update.call_args.kwargs
+    assert kwargs["start_time"] == "2026-11-04T01:00:00Z"
+    assert kwargs["end_time"] == "2026-11-04T02:30:00Z"
+
+
+def test_update_reports_cancellations_that_moving_a_series_undid():
+    provider, client = _series_provider(dropped_exdates=["2026-11-11T00:00:00Z"])
+    result = provider.update_event(
+        {"event_id": "evt_class", "whole_series": True, "summary": "Ceramics"}
+    )
+    assert result["dropped_cancellations"] == ["2026-11-11T00:00:00Z"]
+
+
+ALL_DAY_SERIES = {
+    "start_time": "2026-11-03T00:00:00Z",
+    "end_time": "2026-11-04T00:00:00Z",
+    "all_day": True,
+}
+
+
+@pytest.mark.parametrize("suffix", ["", "T00:00:00Z"])  # as typed, and as list_events writes it
+def test_update_all_day_series_compares_dates_in_utc(suffix):
+    provider, client = _series_provider(**ALL_DAY_SERIES)
+    provider.update_event(
+        {
+            "event_id": "evt_class",
+            "whole_series": True,
+            "start_datetime": f"2026-11-03{suffix}",
+            "end_datetime": f"2026-11-05{suffix}",
+        }
+    )
+    assert client.events.update.call_args.kwargs["start_time"].startswith("2026-11-03")
+
+
+def test_update_refuses_times_on_an_all_day_series():
+    """Snapped to whole days, 6 PM Pacific on Nov 3 would become Nov 4."""
+    provider, client = _series_provider(**ALL_DAY_SERIES)
+    with pytest.raises(RecurringEventError, match="all-day series"):
+        provider.update_event(
+            {
+                "event_id": "evt_class",
+                "whole_series": True,
+                "start_datetime": "2026-11-03T18:00:00-08:00",
+                "end_datetime": "2026-11-03T19:00:00-08:00",
+            }
+        )
+    client.events.update.assert_not_called()
 
 
 # -------------------------------------------------------------------
