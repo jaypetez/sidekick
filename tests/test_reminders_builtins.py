@@ -212,6 +212,57 @@ async def test_send_pre_event_reminders_skips_all_day_events(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_send_pre_event_reminders_skips_provider_all_day_events(monkeypatch):
+    """The provider emits all-day starts as midnight UTC plus an ``all_day`` flag."""
+    from datetime import UTC, datetime, timedelta
+
+    from sidekick.calendar.chronary import _event_to_dict
+
+    monkeypatch.setattr(reminders, "_reminded_events", {})
+    # Inside the 30-minute window, as UTC midnight is the evening before in Chicago.
+    start = (datetime.now(UTC) + timedelta(minutes=20)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    raw = {"id": "e1", "title": "Mom's birthday", "start_time": start, "end_time": start}
+    all_day, timed = (
+        _event_to_dict(raw | {"all_day": flag}, "America/Chicago") for flag in (True, False)
+    )
+    assert "T" in all_day["start"]
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    session = MagicMock()
+
+    async def _check(event):
+        session.call_tool = AsyncMock(
+            return_value=SimpleNamespace(content=[SimpleNamespace(text=json.dumps([event]))])
+        )
+        await reminders.send_pre_event_reminders(bot, session, "-100123", 30)
+
+    await _check(all_day)
+    bot.send_message.assert_not_awaited()
+    await _check(timed)  # same start, not all-day: still alerts
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_send_pre_event_reminders_survives_event_without_start(monkeypatch):
+    """One event with a null start must not stop alerts for the others."""
+    from datetime import UTC, datetime, timedelta
+
+    monkeypatch.setattr(reminders, "_reminded_events", {})
+    start = (datetime.now(UTC) + timedelta(minutes=20)).isoformat()
+    payload = json.dumps(
+        [{"id": "e1", "start": None}, {"id": "e2", "summary": "Dentist", "start": start}]
+    )
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    session = MagicMock()
+    session.call_tool = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(text=payload)])
+    )
+    await reminders.send_pre_event_reminders(bot, session, "-100123", 30)
+    bot.send_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
 async def test_send_pre_event_reminders_dedupes_same_event(monkeypatch):
     """Each event id should only trigger one alert."""
     from datetime import datetime, timedelta
