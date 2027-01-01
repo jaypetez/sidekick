@@ -121,8 +121,10 @@ async def send(request: web.Request) -> web.Response:
             return web.Response(status=204)
         raise web.HTTPSeeOther(location="/chat")
 
+    failed = True
     try:
         reply = await agent.process_message(CHAT_ID, text)
+        failed = False
     except LLMUnavailableError as exc:
         # Sidekick's own message; redaction would garble "API_KEY is not set".
         reply = f"Sorry, something went wrong: {exc}"
@@ -136,6 +138,13 @@ async def send(request: web.Request) -> web.Response:
             "partials/chat_message.html",
             request,
             {"pair": {"user": text, "assistant": reply}},
+        )
+    if failed:
+        # Without htmx (blocked, or offline) this is a plain form post. A failed
+        # turn isn't in the history, so a redirect would lose message and error.
+        messages = [*_history_pairs(agent), {"user": text, "assistant": reply}]
+        return aiohttp_jinja2.render_template(
+            "chat.html", request, {"messages": messages, "chat_id": CHAT_ID}
         )
     raise web.HTTPSeeOther(location="/chat")
 

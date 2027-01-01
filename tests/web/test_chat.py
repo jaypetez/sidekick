@@ -103,6 +103,20 @@ async def test_send_swallows_agent_error(chat_client, bot_data):
 
 
 @pytest.mark.asyncio
+async def test_error_is_shown_without_htmx(chat_client, bot_data):
+    bot_data["agent"].conversation_history[CHAT_ID] = [
+        {"role": "user", "content": "earlier"},
+        {"role": "assistant", "content": "answer"},
+    ]
+    bot_data["agent"].process_message = AsyncMock(side_effect=RuntimeError("boom"))
+    resp = await chat_client.post("/chat", data={"message": "milk <b>"}, allow_redirects=False)
+    assert resp.status == 200
+    body = await resp.text()
+    assert "milk &lt;b&gt;" in body and "Sorry, something went wrong: boom" in body
+    assert "earlier" in body and 'class="chat-form"' in body
+
+
+@pytest.mark.asyncio
 async def test_reset_clears_history(chat_client, bot_data):
     bot_data["agent"].conversation_history[CHAT_ID] = [{"role": "user", "content": "prior"}]
     resp = await chat_client.post("/chat/reset", allow_redirects=False)
