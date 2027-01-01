@@ -106,6 +106,12 @@ async def chronary(request: web.Request) -> web.StreamResponse:
         logger.info("Chronary delivery %s ignored: pre-event reminders off", notice.delivery_id)
         return web.json_response({"status": "disabled"})
 
+    if notice.all_day and not notice.is_test:
+        # Its start is midnight UTC, which is some other time here, and "starts in
+        # 30 minutes" means nothing for a birthday. Polling skips these too.
+        logger.info("Chronary delivery %s ignored: all-day event", notice.delivery_id)
+        return web.json_response({"status": "all_day"})
+
     if not await run_sync(log.record, notice.delivery_id):
         logger.info("Duplicate Chronary delivery %s ignored", notice.delivery_id)
         return web.json_response({"status": "duplicate"})

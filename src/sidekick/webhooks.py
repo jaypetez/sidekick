@@ -69,6 +69,7 @@ class ReminderNotice:
     reminder_minutes: int | None
     occurrence_start: str | None
     is_test: bool
+    all_day: bool = False
 
 
 def _header(headers: Mapping[str, str], name: str) -> str | None:
@@ -89,6 +90,20 @@ def _parse_time(value: Any) -> datetime:
     except ValueError as exc:
         raise InvalidPayload(f"start_time not ISO-8601: {value!r}") from exc
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+def _is_all_day(start: Any, end: Any) -> bool:
+    """True if the event covers whole UTC days.
+
+    The payload has no all-day field, but Chronary stores an all-day event as
+    midnight UTC to midnight UTC.
+    """
+    try:
+        first, last = _parse_time(start).astimezone(UTC), _parse_time(end).astimezone(UTC)
+    except InvalidPayload:
+        return False
+    midnight = datetime.min.time()
+    return first < last and first.time() == midnight and last.time() == midnight
 
 
 def parse_reminder(
@@ -155,6 +170,7 @@ def parse_reminder(
         reminder_minutes=reminder_minutes,
         occurrence_start=occurrence if isinstance(occurrence, str) else None,
         is_test=is_test,
+        all_day=_is_all_day(data.get("start_time"), data.get("end_time")),
     )
 
 
