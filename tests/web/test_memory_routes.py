@@ -44,6 +44,9 @@ async def test_page_says_when_memory_is_off(mem_client):
     runtime_config.set_value("SIDEKICK_MEMORY_ENABLED", "false")
     html = await (await mem_client.get("/memory")).text()
     assert "turned off" in html
+    # Adding by hand still works, so the page must not say otherwise.
+    assert "nothing new is saved" not in html
+    assert "still add" in html
 
 
 @pytest.mark.asyncio
