@@ -257,6 +257,11 @@ def test_empty_env_value_shows_effective_default(monkeypatch):
         ("http://gpu-box:11434", "http://gpu-box:11434"),
         ("user:hunter2@gpu-box:11434", "***@gpu-box:11434"),
         ("http://user:hunter2/#@gpu-box:11434", "http://***@gpu-box:11434"),
+        # A malformed port (possible from .env) must not break the report.
+        ("http://user:hunter2@gpu-box:abc", "http://***@gpu-box:abc"),
+        ("http://user:hunter2@gpu-box:99999", "http://***@gpu-box:99999"),
+        ("http://user:hunter2@[::1]:11434", "http://***@[::1]:11434"),
+        ("http://user:hunter2@[::1:11434", "http://***@[::1:11434"),
     ],
 )
 def test_url_credentials_are_masked(monkeypatch, raw, shown):
