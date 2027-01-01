@@ -21,6 +21,22 @@ async def test_api_create_out_of_range_hour_is_400(client, real_reminder_store):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("days", ["1-5", "0", 0, "mon,3", "*/2"])
+async def test_api_refuses_numeric_weekdays(client, real_reminder_store, days):
+    """They count from Monday = 0 here but from Sunday = 0 in cron."""
+    body = {"message": "x", "hour": 8, "minute": 0}
+    resp = await client.post("/api/reminders", json={**body, "day_of_week": days})
+    assert resp.status == 400
+    assert "mon-fri" in (await resp.json())["error"]["message"]
+
+    resp = await client.post("/api/reminders", json={**body, "day_of_week": "mon-fri"})
+    assert resp.status == 201
+    reminder_id = (await resp.json())["data"]["id"]
+    resp = await client.patch(f"/api/reminders/{reminder_id}", json={"day_of_week": days})
+    assert resp.status == 400
+
+
+@pytest.mark.asyncio
 async def test_api_update_invalid_minute_is_400_not_404(client, monkeypatch):
     def invalid(*_args, **_kwargs):
         raise ValueError("minute must be an integer 0-59, got 99")
