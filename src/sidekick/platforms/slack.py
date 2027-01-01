@@ -36,6 +36,14 @@ CHAT_ID_PREFIX = "sl"
 SLACK_ALLOWED_USERS_ENV = "SLACK_ALLOWED_USER_IDS"
 SLACK_ALLOWED_CHANNELS_ENV = "SLACK_ALLOWED_CHANNELS"
 
+# Message events a person typed: plain, with a file attached, or a thread reply
+# that was also sent to the channel. Other subtypes are edits and system notices.
+USER_MESSAGE_SUBTYPES = frozenset({None, "file_share", "thread_broadcast"})
+
+NO_TEXT_MESSAGE = (
+    "I can only read text, not files or forwarded messages. Please type what you need."
+)
+
 
 def _slack_user_allowlist() -> frozenset[str]:
     return parse_str_csv(os.getenv(SLACK_ALLOWED_USERS_ENV))
@@ -124,13 +132,13 @@ class SlackPlatform(ChatPlatform):
     def _register_listeners(self, app: "AsyncApp") -> None:
         @app.event("message")
         async def _on_message(event: dict[str, Any], say: Any) -> None:
-            # Ignore bot's own messages and channel join/leave events.
-            if event.get("subtype") is not None:
+            # Ignore bot's own messages, edits, and channel join/leave events.
+            if event.get("subtype") not in USER_MESSAGE_SUBTYPES:
                 return
             if event.get("bot_id"):
                 return
 
-            text = _unescape(event.get("text", "")).strip()
+            text = _unescape(event.get("text") or "").strip()
             channel = event.get("channel", "")
             user = event.get("user", "")
             chat_id = f"{CHAT_ID_PREFIX}:{channel}"
@@ -166,6 +174,12 @@ class SlackPlatform(ChatPlatform):
                     text="You're sending messages too quickly — please slow down and try again.",
                     mrkdwn=False,
                 )
+                return
+
+            # A file without a caption, or a forward without a comment. An empty
+            # turn must not reach the LLM, which can reject it.
+            if not text:
+                await say(text=NO_TEXT_MESSAGE, mrkdwn=False)
                 return
 
             # Command handling: messages starting with `/`
