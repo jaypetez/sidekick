@@ -110,7 +110,7 @@ def _web_info() -> dict[str, Any]:
         host, port = web_bind()
         shown_port: int | str = port
     except ValueError:
-        host = os.getenv("SIDEKICK_WEB_HOST", "127.0.0.1")
+        host = os.getenv("SIDEKICK_WEB_HOST", "").strip() or "127.0.0.1"
         shown_port = os.getenv("SIDEKICK_WEB_PORT", "")
     return {
         "host": host,

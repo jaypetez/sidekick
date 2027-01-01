@@ -33,7 +33,7 @@ def default_base_url() -> str:
     base = os.environ.get("SIDEKICK_API_URL")
     if base:
         return base.rstrip("/")
-    port = os.environ.get("SIDEKICK_WEB_PORT", "8080")
+    port = os.environ.get("SIDEKICK_WEB_PORT", "").strip() or "8080"
     return f"http://127.0.0.1:{port}"
 
 

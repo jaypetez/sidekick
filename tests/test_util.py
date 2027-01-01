@@ -53,3 +53,11 @@ def test_slack_platform_is_running():
     assert platform.is_running is True
     task.done.return_value = True
     assert platform.is_running is False
+
+
+@pytest.mark.parametrize("blank", ["", "  "])
+def test_web_bind_treats_blank_as_unset(monkeypatch, blank):
+    """An empty host would listen on every interface."""
+    monkeypatch.setenv("SIDEKICK_WEB_HOST", blank)
+    monkeypatch.setenv("SIDEKICK_WEB_PORT", blank)
+    assert util.web_bind() == ("127.0.0.1", 8080)
