@@ -135,8 +135,21 @@ class MCPServer:
                                 "description": "The calendar event ID",
                             },
                             "summary": {"type": "string"},
-                            "start_datetime": {"type": "string"},
-                            "end_datetime": {"type": "string"},
+                            "start_datetime": {
+                                "type": "string",
+                                "description": (
+                                    "New start, ISO 8601 with timezone. YYYY-MM-DD makes it an "
+                                    "all-day event. To switch between timed and all-day, give "
+                                    "both start and end."
+                                ),
+                            },
+                            "end_datetime": {
+                                "type": "string",
+                                "description": (
+                                    "New end, in the same form as the start. For an all-day "
+                                    "event, the day after its last day."
+                                ),
+                            },
                             "description": {"type": "string"},
                             "location": {"type": "string"},
                         },
