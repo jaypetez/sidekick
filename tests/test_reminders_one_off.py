@@ -11,6 +11,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
+import anthropic
 import pytest
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.date import DateTrigger
@@ -259,3 +260,20 @@ def test_system_prompt_states_current_time():
     prompt = agent.system_prompt()
     assert now.strftime("%A") in prompt
     assert "the time is" in prompt
+
+
+@pytest.mark.asyncio
+async def test_one_off_text_survives_llm_bad_request(tmp_reminders_file, monkeypatch):
+    """A 400 from the LLM must deliver the reminder text, not an apology."""
+    monkeypatch.setenv("REMINDER_CHAT_ID", "-100999")
+    llm = MagicMock()
+    llm.chat = AsyncMock(
+        side_effect=anthropic.BadRequestError(message="bad", response=MagicMock(), body=None)
+    )
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    agent = SidekickAgent(mcp_session=MagicMock(), bot=bot, llm=llm)
+
+    await reminders.send_custom_reminder(agent, "Take the bins out", reminder_id="reminder_1")
+
+    bot.send_message.assert_awaited_once_with(chat_id=-100999, text="Reminder: Take the bins out")
