@@ -180,7 +180,7 @@ LOCAL_REMINDER_TOOLS = {"list_reminders", "add_reminder", "update_reminder", "re
 REMINDER_TOOL_DEFS = [
     {
         "name": "list_reminders",
-        "description": "List all active scheduled reminders, including the built-in morning summary and pre-event alerts.",
+        "description": "List all scheduled reminders, including the built-in morning summary and pre-event alerts. schedule says when each one runs; without day_of_week it is every day.",
         "input_schema": {
             "type": "object",
             "properties": {},
