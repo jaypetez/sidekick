@@ -183,6 +183,7 @@ Edit `.env`:
 - `TELEGRAM_ALLOWED_USER_IDS`: uncomment and set it. **Unset means every Telegram message is rejected** (see [Setting up Telegram](#setting-up-telegram)).
 - `ANTHROPIC_API_KEY` and `CHRONARY_API_KEY`.
 - `REMINDER_CHAT_ID`: optional; fill it in later with `/get_id`.
+- `SIDEKICK_WEB_HOST=0.0.0.0` and `SIDEKICK_WEB_AUTH_TOKEN`: both are needed to open the dashboard and web chat from outside the container (Docker only; keep `127.0.0.1` on bare metal). Make a token with `openssl rand -base64 32`. Compose still publishes the port on this machine only.
 
 Then bootstrap Chronary and start the bot:
 
@@ -198,6 +199,8 @@ docker compose run --rm --entrypoint sidekick-init sidekick
 docker compose up -d
 docker compose logs -f sidekick
 ```
+
+The dashboard is at http://127.0.0.1:8080; sign in with the token.
 
 State (database, reminders, personality, settings overrides, secrets) lives in `./data/sidekick` on the host. The container runs as a non-root `app` user, and on Linux Docker creates that directory as root, which is why the steps above start with `chown`. Run that command again if you see "Permission denied" after moving or restoring the folder.
 
@@ -435,7 +438,7 @@ For NVIDIA GPU passthrough in Docker, layer `docker-compose.gpu.yml` on top: `do
 
 Sane defaults out of the box, but you own the host. Specifics worth knowing:
 
-- **The web dashboard binds to `127.0.0.1` by default** on bare metal. In Docker it binds `0.0.0.0` *inside* the container, which requires `SIDEKICK_WEB_AUTH_TOKEN`, and compose publishes it only on the host's loopback (`127.0.0.1:8080`), so it isn't reachable from the LAN.
+- **The web dashboard binds to `127.0.0.1` by default** on bare metal. In Docker, set `SIDEKICK_WEB_HOST=0.0.0.0` so that it can be reached from outside the container; that requires `SIDEKICK_WEB_AUTH_TOKEN`. Compose publishes it only on the host's loopback (`127.0.0.1:8080`), so it isn't reachable from the LAN.
 - **Ollama's port is loopback-only.** The compose file binds the `ollama` service to `127.0.0.1:11434`, so a misconfigured firewall doesn't expose your model server to the network.
 - **`.env` should be `chmod 0600`.** It holds bot tokens, Chronary keys and Anthropic credentials.
 - **State files with secrets or schedules are written with mode `0600`**: `reminders.json`, `runtime.json` (which can hold an API key entered on the Settings page), `web_session.secret` and `chronary_webhook.secret`.
