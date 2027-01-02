@@ -63,3 +63,26 @@ async def test_id_based_complete_round_trip(real_client):
     assert resp.status == 303
     # Completed items drop out of list_tasks (which only returns incomplete).
     assert store.list_tasks({"list_name": "Costco"}) == []
+
+
+@pytest.mark.asyncio
+async def test_names_with_braces_work_everywhere(real_client):
+    """aiohttp's default pattern for a path variable leaves out { and }."""
+    client, store = real_client
+    name, title = "Trip {2027}", "fix {name} tag"
+    store.add_tasks({"list_name": name, "items": [title, "alpha", "{beta}"]})
+    url = f"/tasks/{quote(name, safe='')}"
+    alpha = next(i["id"] for i in store.list_tasks({"list_name": name}) if i["title"] == "alpha")
+
+    assert (await client.get(url)).status == 200
+    resp = await client.post(f"{url}/items/{alpha}/complete", allow_redirects=False)
+    assert resp.status == 303
+    assert (await client.get(f"/api{url}")).status == 200
+    item = f"/api{url}/items/{quote(title, safe='')}"
+    assert (await client.post(f"{item}/complete")).status == 200
+    resp = await client.delete(f"/api{url}/items/{quote('{beta}', safe='')}")
+    assert resp.status == 200
+    assert (await client.post(f"/api{url}/clear-completed")).status == 200
+    resp = await client.post(f"{url}/delete", allow_redirects=False)
+    assert resp.status == 303
+    assert name not in [entry["title"] for entry in store.list_task_lists({})]

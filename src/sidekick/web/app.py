@@ -216,24 +216,26 @@ def make_app(
     app.router.add_post("/reminders/{id}/delete", reminders.delete, name="reminders.delete")
 
     app.router.add_get("/tasks", tasks.index, name="tasks.index")
-    app.router.add_get("/tasks/{list_name}", tasks.detail, name="tasks.detail")
-    app.router.add_post("/tasks/{list_name}/items", tasks.add_item, name="tasks.add_item")
+    app.router.add_get("/tasks/{list_name:[^/]+}", tasks.detail, name="tasks.detail")
+    app.router.add_post("/tasks/{list_name:[^/]+}/items", tasks.add_item, name="tasks.add_item")
     app.router.add_post(
-        "/tasks/{list_name}/items/{item_id}/complete",
+        "/tasks/{list_name:[^/]+}/items/{item_id}/complete",
         tasks.complete_item,
         name="tasks.complete_item",
     )
     app.router.add_post(
-        "/tasks/{list_name}/items/{item_id}/delete",
+        "/tasks/{list_name:[^/]+}/items/{item_id}/delete",
         tasks.delete_item,
         name="tasks.delete_item",
     )
     app.router.add_post(
-        "/tasks/{list_name}/clear-completed",
+        "/tasks/{list_name:[^/]+}/clear-completed",
         tasks.clear_completed,
         name="tasks.clear_completed",
     )
-    app.router.add_post("/tasks/{list_name}/delete", tasks.delete_list, name="tasks.delete_list")
+    app.router.add_post(
+        "/tasks/{list_name:[^/]+}/delete", tasks.delete_list, name="tasks.delete_list"
+    )
 
     app.router.add_get("/events", calendar_routes.index, name="calendar.index")
     app.router.add_post("/events", calendar_routes.create, name="calendar.create")
