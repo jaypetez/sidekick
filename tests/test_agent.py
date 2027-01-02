@@ -2,6 +2,8 @@ import json
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from sidekick.agent import PERSONALITY_PRESETS, SidekickAgent
 
 
@@ -264,3 +266,23 @@ def test_system_prompt_states_running_version():
 
     agent = _make_agent()
     assert f"Sidekick version {__version__}" in agent.system_prompt()
+
+
+@pytest.mark.parametrize("chat_id", ["-100999", "", None])
+def test_saved_reminder_that_cannot_be_delivered_comes_with_a_warning(
+    monkeypatch, mock_scheduler, tmp_reminders_file, chat_id
+):
+    """Without it the model confirms a reminder that never arrives."""
+    if chat_id is None:
+        monkeypatch.delenv("REMINDER_CHAT_ID", raising=False)
+    else:
+        monkeypatch.setenv("REMINDER_CHAT_ID", chat_id)
+    agent = _make_agent(scheduler=mock_scheduler, bot=MagicMock())
+
+    added = agent._handle_reminder_tool("add_reminder", {"message": "x", "hour": 8, "minute": 0})
+    edit = {"reminder_id": added["id"], "hour": 9}
+    edited = agent._handle_reminder_tool("update_reminder", edit)
+    paused = agent._handle_reminder_tool("update_reminder", {**edit, "enabled": False})
+
+    assert edited["status"] == paused["status"] == "updated"
+    assert ["warning" in r for r in (added, edited, paused)] == [not chat_id, not chat_id, False]
