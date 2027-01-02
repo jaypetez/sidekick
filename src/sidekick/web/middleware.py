@@ -186,7 +186,7 @@ async def csrf_middleware(
             if request.path == "/login" and is_session_authenticated(session):
                 # Signed in from another tab, which renewed the token.
                 raise web.HTTPSeeOther(location="/")
-            logger.warning("Missing or invalid CSRF token, %s %s", request.method, request.path)
+            logger.warning("Missing or invalid CSRF token, %s %r", request.method, request.path)
             raise web.HTTPForbidden(reason="CSRF token missing or invalid")
     return await handler(request)
 
