@@ -169,3 +169,34 @@ def test_whole_repository_is_checked_from_a_subfolder(
     out = capsys.readouterr().out
     assert "docs/a.md" in out
     assert "SHOULD NOT BE COMMITTED: runtime.json" in out
+
+
+def test_secrets_are_never_on_a_command_line(scanner, tmp_path, monkeypatch, capsys):
+    """Every user on the machine can read those while the scan runs."""
+    monkeypatch.chdir(tmp_path)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run(["git", "init", "-q"], check=True)
+    notes = tmp_path / "notes.bin"
+    for content in (b"clean", b"\\x00" + FAKE.encode() + b"\\x00", b"clean again"):
+        notes.write_bytes(content)
+        subprocess.run([*git, "add", "notes.bin"], check=True)
+        subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    log = subprocess.run(["git", "log", "--format=%h"], capture_output=True, text=True, check=True)
+    _, leaking, _ = log.stdout.split()
+    env_file = tmp_path / "test.env"
+    env_file.write_text(f"NAME={FAKE}\n", encoding="utf-8")
+    commands = []
+    real_popen = subprocess.Popen
+
+    class Popen(real_popen):
+        def __init__(self, args, *rest, **kwargs):
+            commands.append(args)
+            super().__init__(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+
+    assert scanner.known_value_scan([env_file]) == 1
+
+    assert leaking in capsys.readouterr().out  # removed since, and in a binary file
+    assert len(commands) >= 3
+    assert not any(FAKE in arg for args in commands for arg in args)
