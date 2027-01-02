@@ -165,6 +165,15 @@ When you're unsure about a date or time, ask for clarification before acting.
 If an operation fails, explain what went wrong in plain English.\
 {personality}"""
 
+# Added to the result of add_reminder / update_reminder: the reminder is saved,
+# but the model must not promise that it will arrive.
+NO_DESTINATION_WARNING = (
+    "Saved, but it will NOT be delivered: REMINDER_CHAT_ID is not set, so reminders have "
+    "nowhere to go. Tell the user this. To fix it, they send /get_id in the chat that should "
+    "get the reminders, set REMINDER_CHAT_ID to that number and restart Sidekick. A one-time "
+    "reminder that comes due before then is lost."
+)
+
 # Tool names handled locally (not forwarded to MCP subprocess)
 LOCAL_REMINDER_TOOLS = {"list_reminders", "add_reminder", "update_reminder", "remove_reminder"}
 
@@ -285,6 +294,12 @@ def _without_thinking(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
         else m
         for m in messages
     ]
+
+
+def _with_destination_warning(result: dict[str, Any]) -> dict[str, Any]:
+    if os.getenv("REMINDER_CHAT_ID", "").strip():
+        return result
+    return {**result, "warning": NO_DESTINATION_WARNING}
 
 
 def _join_texts(texts: list[str]) -> str:
@@ -619,7 +634,7 @@ class SidekickAgent:
             run_at = args.get("run_at")
             if not run_at and (args.get("hour") is None or args.get("minute") is None):
                 return {"error": "Give hour and minute for a recurring reminder, or run_at"}
-            return add_reminder(
+            added = add_reminder(
                 scheduler=self.scheduler,
                 agent=self,
                 message=args["message"],
@@ -628,8 +643,9 @@ class SidekickAgent:
                 day_of_week=args.get("day_of_week"),
                 run_at=run_at,
             )
+            return _with_destination_warning(added)
         elif name == "update_reminder":
-            return update_reminder(
+            updated = update_reminder(
                 scheduler=self.scheduler,
                 agent=self,
                 reminder_id=args["reminder_id"],
@@ -640,6 +656,9 @@ class SidekickAgent:
                 enabled=args.get("enabled"),
                 run_at=args.get("run_at"),
             )
+            if "error" in updated or args.get("enabled") is False:
+                return updated
+            return _with_destination_warning(updated)
         elif name == "remove_reminder":
             return remove_reminder(self.scheduler, args["reminder_id"])
         else:

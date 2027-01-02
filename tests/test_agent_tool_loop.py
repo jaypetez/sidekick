@@ -531,7 +531,8 @@ def test_handle_reminder_tool_list_reminders_calls_helper():
     assert result == [{"id": "morning"}]
 
 
-def test_handle_reminder_tool_add_reminder_passes_through():
+def test_handle_reminder_tool_add_reminder_passes_through(monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "1")
     scheduler = MagicMock()
     bot = MagicMock()
     agent = _make_agent(scheduler=scheduler, bot=bot)
@@ -549,7 +550,8 @@ def test_handle_reminder_tool_add_reminder_passes_through():
     assert result == {"id": "r1"}
 
 
-def test_handle_reminder_tool_update_reminder_passes_through():
+def test_handle_reminder_tool_update_reminder_passes_through(monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "1")
     scheduler = MagicMock()
     agent = _make_agent(scheduler=scheduler, bot=MagicMock())
     with patch("sidekick.agent.update_reminder", return_value={"status": "updated"}) as helper:
