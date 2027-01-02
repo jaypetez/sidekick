@@ -904,7 +904,13 @@ async def _list_events_today(
         mcp_session.call_tool("list_events", {"start_date": today, "end_date": today, **extra}),
         MCP_CALL_TIMEOUT_SECONDS,
     )
-    return _events_from_tool_result(result.content)
+    # A cancelled event isn't happening, and a hold is only a placeholder that
+    # Chronary drops within minutes. Chronary's own alerts skip both as well.
+    return [
+        e
+        for e in _events_from_tool_result(result.content)
+        if e.get("status") not in ("cancelled", "hold")
+    ]
 
 
 async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: str) -> None:
