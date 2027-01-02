@@ -475,3 +475,57 @@ async def test_long_scheduled_messages_are_split(monkeypatch):
     monkeypatch.setattr(reminders, "_list_events_today", AsyncMock(return_value=events))
     await reminders.send_morning_summary(bot, MagicMock(), "1")
     assert all(e["summary"] in "".join(delivered) for e in events)
+
+
+def _flaky(failures, result=None):
+    """An async function that fails with a network error the first few times."""
+    from telegram.error import NetworkError
+
+    return AsyncMock(side_effect=[*[NetworkError("down")] * failures, *[result] * 3])
+
+
+@pytest.mark.asyncio
+async def test_one_off_survives_a_short_outage(monkeypatch, scheduler, tmp_reminders_file):
+    """Also when the LLM is unreachable too, and without repeating the agent's turn."""
+    monkeypatch.setenv("REMINDER_CHAT_ID", "1")
+    bot = MagicMock(send_message=_flaky(3))
+    agent = MagicMock(bot=bot, process_message=AsyncMock(side_effect=RuntimeError("LLM down")))
+
+    await reminders.send_custom_reminder(agent, "Take pills")
+
+    assert bot.send_message.await_count == 4
+    assert bot.send_message.await_args.kwargs["text"] == "Reminder: Take pills"
+    agent.process_message.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_one_off_waiting_to_be_sent_survives_a_restart(tmp_reminders_file, monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "1")
+    saved = [{"id": "r1", "message": "x", "schedule": {"type": "date", "run_at": "later"}}]
+    Path(tmp_reminders_file).write_text(json.dumps(saved))
+    waiting = asyncio.Event()
+
+    async def send(*_args, **_kwargs):
+        waiting.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(reminders, "send_safe", send)
+    agent = MagicMock(process_message=AsyncMock(return_value="x"))
+    task = asyncio.create_task(reminders.send_custom_reminder(agent, "x", "r1", "later"))
+    await waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert _saved(tmp_reminders_file) == saved
+
+
+@pytest.mark.asyncio
+async def test_morning_summary_survives_a_short_outage(monkeypatch):
+    bot = MagicMock(send_message=_flaky(3))
+    fetch = _flaky(2, result=[{"summary": "Dentist", "start": "2026-12-01T10:00:00Z"}])
+    monkeypatch.setattr(reminders, "_list_events_today", fetch)
+
+    await reminders.send_morning_summary(bot, MagicMock(), "1")
+
+    assert fetch.await_count == 3
+    assert "Dentist" in bot.send_message.await_args.kwargs["text"]
