@@ -763,3 +763,38 @@ async def test_saving_morning_time_needs_no_restart_when_builtins_are_inactive(m
         assert result["restart_required"] == []
     finally:
         scheduler.shutdown(wait=False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("now", "start", "lead"),
+    [
+        ("2027-03-01T23:40", "2027-03-02T00:00", 30),
+        ("2027-03-01T09:10", "2027-03-02T09:00", 1440),
+        ("2027-03-01T09:10", "2027-03-01T09:30", 10**12),
+    ],
+    ids=["just after midnight", "a day ahead", "longer than a list may be"],
+)
+async def test_pre_event_check_looks_as_far_ahead_as_the_lead_time(monkeypatch, now, start, lead):
+    from sidekick.calendar.chronary import MAX_LIST_DAYS
+
+    event = {"id": "e1", "summary": "Late train", "start": f"{start}:00-06:00"}
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(now).replace(tzinfo=tz)
+
+    async def call_tool(_name, args):
+        first, last = (datetime.fromisoformat(args[k]).date() for k in ("start_date", "end_date"))
+        assert (last - first).days < MAX_LIST_DAYS
+        found = first <= datetime.fromisoformat(start).date() <= last
+        return MagicMock(content=[MagicMock(text=json.dumps([event] if found else []))])
+
+    monkeypatch.setattr(reminders, "datetime", Clock)
+    reminders._reminded_events.clear()
+    bot = MagicMock(send_message=AsyncMock())
+
+    await reminders.send_pre_event_reminders(bot, MagicMock(call_tool=call_tool), "1", lead)
+
+    bot.send_message.assert_awaited_once()

@@ -342,7 +342,7 @@ Morning summaries and pre-event alerts need a destination chat. Send `/get_id` t
 
 ### Push reminders from Chronary (optional)
 
-By default Sidekick checks the calendar every 5 minutes for events starting within `PRE_EVENT_REMINDER_MINUTES`. Chronary can instead **push** a signed `event.reminder` webhook at exactly the right time, so there's no polling lag, no midnight blind spot, and no repeats after a restart.
+By default Sidekick checks the calendar every 5 minutes for events starting within `PRE_EVENT_REMINDER_MINUTES`. Chronary can instead **push** a signed `event.reminder` webhook at exactly the right time, so there's no polling lag and no repeats after a restart.
 
 This needs a **public HTTPS URL** that reaches the dashboard's `/webhooks/chronary` route; Chronary refuses private and localhost addresses. A tunnel (Cloudflare Tunnel, Tailscale Funnel, ngrok) or a reverse proxy works. **Expose only that one path.** The route checks Chronary's HMAC signature itself, so it skips the dashboard's login, CSRF and Host checks; everything else on the dashboard should stay private. [Exposing the webhook with Cloudflare Tunnel](#exposing-the-webhook-with-cloudflare-tunnel) below walks through one way to do it.
 

@@ -513,5 +513,5 @@ async def test_pre_event_check_uses_configured_timezone(monkeypatch):
     # Should query April 1 (Honolulu date), not April 2 (UTC date)
     mcp_session.call_tool.assert_called_once_with(
         "list_events",
-        {"start_date": "2026-04-01", "end_date": "2026-04-01", "max_results": 50},
+        {"start_date": "2026-04-01", "end_date": "2026-04-01", "max_results": 250},
     )
