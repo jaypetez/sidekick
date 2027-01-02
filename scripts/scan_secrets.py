@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess  # nosec B404 - runs git/gitleaks with fixed argument lists
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -87,10 +88,45 @@ FORBIDDEN_TRACKED = (
 ALLOWED_TRACKED = {".env.example"}
 
 
-def _git(*args: str) -> subprocess.CompletedProcess[str]:
+def _git(*args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+    """Run git. Never pass a secret in ``args``: every user can list them. Use ``stdin``."""
     return subprocess.run(  # nosec B603 B607 - fixed git invocation
-        ["git", *args], capture_output=True, text=True, encoding="utf-8", errors="replace"
+        ["git", *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
+
+
+def _blobs_containing(values: set[str]) -> dict[str, list[str]]:
+    """Map each value to the ids of the files in history (any version) that hold it."""
+    needles = {value: value.encode("utf-8") for value in values}
+    found: dict[str, list[str]] = {value: [] for value in values}
+    listed = _git("rev-list", "--objects", "--all")
+    if listed.returncode:
+        raise RuntimeError("git rev-list failed; the history was not searched")
+    with tempfile.TemporaryFile() as ids:  # a pipe could fill up and block both sides
+        ids.write(
+            "".join(
+                f"{line.split(' ', 1)[0]}\n" for line in listed.stdout.split("\n") if line
+            ).encode()
+        )
+        ids.seek(0)
+        with subprocess.Popen(  # nosec B603 B607 - fixed git invocation
+            ["git", "cat-file", "--batch", "--buffer"], stdin=ids, stdout=subprocess.PIPE
+        ) as proc:
+            while header := proc.stdout.readline().split():
+                oid, kind, size = header
+                data = proc.stdout.read(int(size) + 1)
+                if kind == b"blob":
+                    for value, needle in needles.items():
+                        if needle in data:
+                            found[value].append(oid.decode())
+    if proc.returncode:
+        raise RuntimeError("git cat-file failed; the history was not searched")
+    return found
 
 
 def _parse_env(path: Path) -> dict[str, set[str]]:
@@ -191,6 +227,7 @@ def known_value_scan(env_files: list[Path], *, required: bool = True) -> int:
         print("[2/3] known-value scan: no real-looking values to check")
         return problems
     leaks = 0
+    in_history = _blobs_containing(set().union(*candidates.values()))
     for label, values in sorted(candidates.items()):
         tracked: list[str] = []
         commits: list[str] = []
@@ -198,9 +235,15 @@ def known_value_scan(env_files: list[Path], *, required: bool = True) -> int:
             # git grep would look for each line on its own, and match every file on
             # an empty one. The history search takes the value as a whole.
             if "\n" not in value:
-                tracked += _git("grep", "-l", "-F", "-e", value).stdout.split()
-            commits += _git("log", "--all", "--format=%h", "-S", value).stdout.split()
-        tracked, commits = list(dict.fromkeys(tracked)), list(dict.fromkeys(commits))
+                found = _git("grep", "-l", "-F", "-f", "-", stdin=value + "\n")
+                tracked += found.stdout.splitlines()
+            for blob in in_history[value]:
+                log = _git("log", "--all", "--format=%ct %h", "-m", f"--find-object={blob}")
+                commits += log.stdout.splitlines()
+        tracked = list(dict.fromkeys(tracked))
+        # Oldest first: that is where the value came in. Later ones may only have
+        # edited the file around it.
+        commits = [line.split()[1] for line in sorted(set(commits))]
         if tracked or commits:
             leaks += 1
             where = ", ".join(tracked) or "-"
