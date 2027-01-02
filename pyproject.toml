@@ -22,7 +22,7 @@ dependencies = [
     "ollama>=0.6.5",
     "APScheduler==3.11.4",
     "python-dotenv==1.2.5",
-    "httpx>=0.29.0",
+    "httpx>=0.28.1",
 ]
 
 [project.optional-dependencies]
