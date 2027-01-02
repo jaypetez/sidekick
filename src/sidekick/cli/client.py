@@ -18,6 +18,7 @@ from urllib.parse import quote
 import httpx
 
 from ..logging_setup import mask_url_credentials
+from ..util import loopback_mounts
 
 
 class CliError(RuntimeError):
@@ -84,7 +85,12 @@ class ApiClient:
         self._token = token if token is not None else default_token()
         headers = {"Authorization": f"Bearer {self._token}"} if self._token else {}
         try:
-            self._client = httpx.Client(base_url=self.base_url, timeout=timeout, headers=headers)
+            self._client = httpx.Client(
+                base_url=self.base_url,
+                timeout=timeout,
+                headers=headers,
+                mounts=loopback_mounts(),
+            )
         except httpx.InvalidURL:
             # Not chained or quoted: the error can repeat part of a password.
             raise CliError(
