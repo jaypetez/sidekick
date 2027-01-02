@@ -19,7 +19,7 @@ import mcp.types as types
 from mcp.server import Server
 
 from . import runtime_config
-from .calendar.chronary import ChronaryProvider
+from .calendar.chronary import DEFAULT_MAX_EVENTS, MAX_EVENTS, ChronaryProvider
 from .logging_setup import redact_error
 from .storage.sqlite_memory import SQLiteMemoryStore
 from .storage.sqlite_tasks import SQLiteTaskStore
@@ -488,8 +488,30 @@ class MCPServer:
     # Tool implementations — delegate to providers.
     # ------------------------------------------------------------------
 
-    def _list_events(self, args: dict[str, Any]) -> list[dict[str, Any]]:
-        return self.calendar.list_events(args)
+    def _list_events(self, args: dict[str, Any]) -> list[dict[str, Any]] | dict[str, Any]:
+        """The events, or an object that also says so if there are more of them."""
+        limit = max(1, min(int(args.get("max_results") or DEFAULT_MAX_EVENTS), MAX_EVENTS))
+        # Ask for one more, to tell a list that was cut from one that just fits.
+        events = self.calendar.list_events({**args, "max_results": limit + 1})
+        if len(events) <= limit and len(events) < MAX_EVENTS:
+            return events
+        # Events already in progress come first, and only when there is room: one
+        # of them, not the last event of the range, is then the one too many.
+        first_day = str(args.get("start_date") or "")
+        if len(events) > limit and str(events[0].get("start") or "")[:10] < first_day:
+            events = events[1:]
+            missing = f"some that began before {first_day} and still go on may be missing"
+        else:
+            events = events[:limit]
+            missing = f"there may be more after {events[-1].get('start')}"
+        return {
+            "events": events,
+            "truncated": True,
+            "note": (
+                f"Only {len(events)} events are listed, and {missing}. List a shorter or later "
+                "range, or raise max_results, before saying that something is not on the calendar."
+            ),
+        }
 
     def _create_event(self, args: dict[str, Any]) -> dict[str, Any]:
         return self.calendar.create_event(args)
