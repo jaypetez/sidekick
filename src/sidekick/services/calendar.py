@@ -16,11 +16,27 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import runtime_config
+from ..calendar.base import CalendarInputError
 from ..calendar.chronary import MAX_EVENTS
 from ..util import run_sync
 
 UPDATABLE_FIELDS = ("summary", "description", "location", "start_datetime", "end_datetime")
 CLEARABLE_FIELDS = ("description", "location")
+
+
+def rejection_status(exc: Exception, *, existing_event: bool = False) -> int | None:
+    """400 or 404 if the request was at fault, None if the calendar failed.
+
+    ``existing_event`` says that the request named an event. Without one, "not
+    found" is about the configured calendar, which the caller can't correct.
+    """
+    import chronary
+
+    if isinstance(exc, CalendarInputError | chronary.BadRequestError):
+        return 400
+    if existing_event and isinstance(exc, chronary.NotFoundError):
+        return 404
+    return None
 
 
 async def list_events(

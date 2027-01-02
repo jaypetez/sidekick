@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+import chronary
+import httpx
 import pytest
 import pytest_asyncio
 
 from sidekick.calendar.base import RecurringEventError
-from sidekick.calendar.chronary import MAX_EVENTS
+from sidekick.calendar.chronary import MAX_EVENTS, ChronaryProvider
 from sidekick.web import make_app
 
 from .conftest import CsrfClient
@@ -203,3 +205,59 @@ async def test_create_event_rejects_null_fields(cal_client, calendar_provider, f
     assert resp.status == 400
     assert field in (await resp.json())["error"]["message"]
     calendar_provider.create_event.assert_not_called()
+
+
+def _sdk_error(cls: type[chronary.APIStatusError], status: int) -> chronary.APIStatusError:
+    request = httpx.Request("GET", "https://calendar.invalid/")
+    return cls("refused upstream", response=httpx.Response(status, request=request))
+
+
+FAILURES = [
+    (lambda: _sdk_error(chronary.NotFoundError, 404), 404),
+    (lambda: _sdk_error(chronary.BadRequestError, 400), 400),
+    (lambda: _sdk_error(chronary.AuthenticationError, 401), 502),
+    (lambda: ValueError("unreadable reply"), 502),
+]
+TIMES = {"start_datetime": "2027-05-25T09:00", "end_datetime": "2027-05-25T10:00"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("make_error", "status"), FAILURES)
+async def test_failure_says_whose_fault_it_was(cal_client, calendar_provider, make_error, status):
+    calendar_provider.update_event.side_effect = make_error()
+    calendar_provider.delete_event.side_effect = make_error()
+    resp = await cal_client.patch("/api/events/evt_1", json={"summary": "x"})
+    assert resp.status == status
+    codes = {400: "invalid_field", 404: "not_found", 502: "provider_error"}
+    assert (await resp.json())["error"]["code"] == codes[status]
+    assert (await cal_client.delete("/api/events/evt_1")).status == status
+
+
+@pytest.mark.asyncio
+async def test_create_in_a_missing_calendar_is_not_a_missing_event(cal_client, calendar_provider):
+    calendar_provider.create_event.side_effect = _sdk_error(chronary.NotFoundError, 404)
+    resp = await cal_client.post("/api/events", json={"summary": "x", **TIMES})
+    assert resp.status == 502
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "times",
+    [
+        {"start_datetime": "tomorrow", "end_datetime": "2027-05-25"},
+        {"start_datetime": "01/03/2027", "end_datetime": "01/04/2027"},
+        {"start_datetime": "2027-05-25", "end_datetime": "2027-05-25T10:00"},
+        {"start_datetime": "9999-12-31T23:59", "end_datetime": "9999-12-31T23:59"},
+    ],
+)
+async def test_unusable_dates_are_refused_with_400(aiohttp_client, bot_data, times):
+    sdk = MagicMock()
+    provider = ChronaryProvider(client=sdk, agent_id="a", calendar_id="c", timezone="Etc/GMT+5")
+    client = CsrfClient(
+        await aiohttp_client(make_app(bot_data=bot_data, calendar_provider=provider))
+    )
+    resp = await client.post("/api/events", json={"summary": "x", **times})
+    assert resp.status == 400
+    assert (await client.patch("/api/events/evt_1", json=times)).status == 400
+    sdk.events.create.assert_not_called()
+    sdk.events.update.assert_not_called()
