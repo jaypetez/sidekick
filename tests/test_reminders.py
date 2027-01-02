@@ -515,3 +515,22 @@ async def test_pre_event_check_uses_configured_timezone(monkeypatch):
         "list_events",
         {"start_date": "2026-04-01", "end_date": "2026-04-01", "max_results": 50},
     )
+
+
+@pytest.mark.asyncio
+async def test_send_custom_reminder_falls_back_on_refusal(monkeypatch):
+    from types import SimpleNamespace
+
+    from sidekick.agent import SidekickAgent
+
+    monkeypatch.setenv("REMINDER_CHAT_ID", "-100999")
+    llm = MagicMock()
+    llm.chat = AsyncMock(return_value=SimpleNamespace(stop_reason="refusal", content=[]))
+    bot = MagicMock()
+    bot.send_message = AsyncMock()
+    agent = SidekickAgent(mcp_session=MagicMock(), bot=bot, llm=llm)
+
+    await send_custom_reminder(agent, "Take out the trash")
+
+    bot.send_message.assert_awaited_once()
+    assert bot.send_message.await_args.kwargs["text"] == "Reminder: Take out the trash"

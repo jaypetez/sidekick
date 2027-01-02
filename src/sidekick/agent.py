@@ -58,6 +58,21 @@ NO_RESPONSE = "(no response)"
 # Ends a reply that hit the output limit; the whole reply if no text came first.
 CUT_OFF_NOTE = "(My reply was cut off — ask me to continue.)"
 
+# Shown when Claude declines a request (stop_reason "refusal").
+REFUSED_NOTE = (
+    "(Claude declined to answer that, so I left it out of our conversation. "
+    "Try asking in a different way.)"
+)
+REFUSED_AFTER_TOOLS_NOTE = (
+    "(Claude declined to finish that. Anything it already did for you still stands, "
+    "so check before asking again.)"
+)
+
+
+class TurnRefusedError(Exception):
+    """Claude declined the turn; the message is the reply to show."""
+
+
 # Tools whose effects are irreversible. Currently used as documentation +
 # soft signal for log review; future work may add confirmation gating.
 # See docs/security.md ("Known limitations").
@@ -440,6 +455,10 @@ class SidekickAgent:
 
             try:
                 reply = await self._run_tool_loop(working)
+            except TurnRefusedError as refused:
+                # Not stored: with the declined message still in the history,
+                # Claude usually refuses the next ones too.
+                return str(refused)
             except Exception:
                 logger.exception("Error in tool loop for chat %s", chat_id)
                 raise  # stored history untouched — nothing to roll back
@@ -504,7 +523,14 @@ class SidekickAgent:
                 history.append({"role": "user", "content": await self._run_tools(response)})
                 continue
 
-            # max_tokens / refusal / anything else: keep only the text. A
+            if response.stop_reason == "refusal":
+                # A partial answer, if any, is to be discarded.
+                logger.warning("LLM declined the request")
+                used_tools = len(history) > turn_start + 1
+                note = REFUSED_AFTER_TOOLS_NOTE if used_tools else REFUSED_NOTE
+                raise TurnRefusedError(_join_texts([*said, note]))
+
+            # max_tokens / anything else: keep only the text. A
             # tool_use block cut off mid-generation has no result and would
             # poison the history.
             text = self._extract_text(response.content)

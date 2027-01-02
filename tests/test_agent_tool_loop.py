@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import anthropic
 import pytest
 
-from sidekick.agent import SidekickAgent
+from sidekick.agent import REFUSED_AFTER_TOOLS_NOTE, REFUSED_NOTE, SidekickAgent
 
 
 def _make_agent(*, scheduler=None, bot=None, llm=None):
@@ -85,7 +85,10 @@ def _text_and_tool_response(text: str) -> SimpleNamespace:
         (SimpleNamespace(stop_reason="end_turn", content=[]), "Friday: dentist at 2pm."),
         (_text_response("Noted!"), "Friday: dentist at 2pm.\n\nNoted!"),
         (_text_response("Friday: dentist at 2pm."), "Friday: dentist at 2pm."),
-        (SimpleNamespace(stop_reason="refusal", content=[]), "Friday: dentist at 2pm."),
+        (
+            SimpleNamespace(stop_reason="refusal", content=[]),
+            f"Friday: dentist at 2pm.\n\n{REFUSED_AFTER_TOOLS_NOTE}",
+        ),
     ],
     ids=["nothing", "short", "repeated", "refusal"],
 )
@@ -96,7 +99,11 @@ async def test_answer_next_to_a_tool_call_is_returned(ending, expected):
     agent.session.call_tool = AsyncMock(return_value=SimpleNamespace(content=[], isError=False))
 
     assert await agent.process_message(42, "What's on Friday? I prefer mornings.") == expected
-    assert agent.conversation_history[42][-1]["role"] == "assistant"
+    # A refused turn isn't stored; any other ends with the assistant's message.
+    history = agent.conversation_history[42]
+    assert [m["role"] for m in history[-1:]] == (
+        [] if ending.stop_reason == "refusal" else ["assistant"]
+    )
 
 
 @pytest.mark.asyncio
@@ -290,7 +297,7 @@ async def test_process_message_unexpected_stop_reason_returns_text():
 @pytest.mark.asyncio
 async def test_process_message_unexpected_stop_reason_with_no_text():
     llm = MagicMock()
-    llm.chat = AsyncMock(return_value=SimpleNamespace(stop_reason="refusal", content=[]))
+    llm.chat = AsyncMock(return_value=SimpleNamespace(stop_reason="stop_sequence", content=[]))
     agent = _make_agent(llm=llm)
     reply = await agent.process_message(42, "hi")
     assert reply == "(no response)"
@@ -753,3 +760,22 @@ async def test_retry_without_history_leaves_out_this_turns_thinking():
 
     assert len(sent[2]) == 3
     assert not _sent_thinking(sent[2])
+
+
+@pytest.mark.asyncio
+async def test_refused_turn_is_explained_and_left_out_of_the_history():
+    """With the declined message in the history, the next ones are refused too."""
+    partial = [SimpleNamespace(type="text", text="Step 1 is to open the")]
+
+    async def chat(*, messages, **_kwargs):
+        if any(m["content"] == "bad" for m in messages):
+            return SimpleNamespace(stop_reason="refusal", content=partial)
+        return _text_response("Nothing on today.")
+
+    agent = _make_agent(llm=SimpleNamespace(chat=chat, model="m"))
+
+    await agent.process_message(1, "hi")
+    assert await agent.process_message(1, "bad") == REFUSED_NOTE
+    assert await agent.process_message(1, "what's on today?") == "Nothing on today."
+    asked = [m["content"] for m in agent.conversation_history[1] if m["role"] == "user"]
+    assert asked == ["hi", "what's on today?"]

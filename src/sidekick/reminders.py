@@ -565,7 +565,12 @@ async def send_custom_reminder(
 
 
 async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None:
-    from .agent import CUT_OFF_NOTE, NO_RESPONSE  # lazy: agent imports this module
+    from .agent import (  # lazy: agent imports this module
+        CUT_OFF_NOTE,
+        NO_RESPONSE,
+        REFUSED_AFTER_TOOLS_NOTE,
+        REFUSED_NOTE,
+    )
 
     chat_id_str = os.getenv("REMINDER_CHAT_ID")
     if not chat_id_str:
@@ -582,7 +587,7 @@ async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None
     send: Callable[..., Awaitable[Any]] = send_safe
     try:
         response = await agent.process_message(run_chat_id, message)
-        if response in (NO_RESPONSE, CUT_OFF_NOTE):
+        if response in (NO_RESPONSE, CUT_OFF_NOTE, REFUSED_NOTE, REFUSED_AFTER_TOOLS_NOTE):
             # Nothing to deliver from the model; the reminder text still matters.
             response = f"Reminder: {message}"
     except Exception:
