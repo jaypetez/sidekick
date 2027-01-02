@@ -35,7 +35,7 @@ from ..auth import (
     mark_session_authenticated,
     safe_next_url,
 )
-from ..helpers import client_ip
+from ..helpers import client_ip, read_form
 
 logger = logging.getLogger(__name__)
 
@@ -70,7 +70,7 @@ def _resolve_next(request: web.Request) -> str:
 
 
 async def _resolve_next_from_form(request: web.Request) -> str:
-    form = await request.post()
+    form = await read_form(request)
     raw = form.get("next")
     return safe_next_url(str(raw) if raw is not None else None)
 
@@ -107,7 +107,7 @@ async def submit(request: web.Request) -> web.Response:
         # Defensive: if auth was disabled mid-flight, treat as success.
         raise web.HTTPSeeOther(location=next_url)
 
-    form = await request.post()
+    form = await read_form(request)
     raw_candidate = form.get("token")
     candidate = str(raw_candidate).strip() if raw_candidate is not None else ""
 

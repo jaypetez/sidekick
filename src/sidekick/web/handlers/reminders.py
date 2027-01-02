@@ -19,7 +19,7 @@ from ...reminders import (
     remove_reminder,
     update_reminder,
 )
-from ..helpers import run_sync
+from ..helpers import read_form, run_sync
 
 
 def _require(bot_data: dict[str, Any]) -> tuple[Any, Any]:
@@ -39,7 +39,7 @@ async def index(request: web.Request) -> dict[str, Any]:
 
 async def create(request: web.Request) -> web.Response:
     scheduler, agent = _require(request.app["bot_data"])
-    form = await request.post()
+    form = await read_form(request)
 
     message = str(form.get("message", "")).strip()
     if not message:
@@ -79,7 +79,7 @@ async def create(request: web.Request) -> web.Response:
 async def update(request: web.Request) -> web.Response:
     scheduler, agent = _require(request.app["bot_data"])
     reminder_id = request.match_info["id"]
-    form = await request.post()
+    form = await read_form(request)
 
     enabled_raw = form.get("enabled")
     enabled: bool | None

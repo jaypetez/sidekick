@@ -18,7 +18,7 @@ from typing import Any
 import aiohttp_jinja2
 from aiohttp import web
 
-from ..helpers import run_sync
+from ..helpers import read_form, run_sync
 
 
 def _agent(bot_data: dict[str, Any]) -> Any:
@@ -39,7 +39,7 @@ async def index(request: web.Request) -> dict[str, Any]:
 async def set_personality(request: web.Request) -> web.Response:
     """Legacy no-JS fallback. The JS path uses PATCH /api/personality."""
     agent = _agent(request.app["bot_data"])
-    form = await request.post()
+    form = await read_form(request)
     style = str(form.get("style", ""))
     await run_sync(agent.set_personality, style)
     raise web.HTTPSeeOther(location="/settings")

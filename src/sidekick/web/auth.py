@@ -80,8 +80,14 @@ def get_auth_token() -> str | None:
 
 
 def constant_time_equals(a: str, b: str) -> bool:
-    """Constant-time string compare (wraps :func:`hmac.compare_digest`)."""
-    return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+    """Constant-time string compare (wraps :func:`hmac.compare_digest`).
+
+    A header or form can hold bytes that aren't text, which arrive as lone
+    surrogates. They compare as different instead of raising.
+    """
+    return hmac.compare_digest(
+        a.encode("utf-8", "surrogatepass"), b.encode("utf-8", "surrogatepass")
+    )
 
 
 def load_or_create_session_secret() -> bytes:

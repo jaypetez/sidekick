@@ -34,6 +34,7 @@ from .auth import (
     is_session_authenticated,
     is_webhook_path,
 )
+from .helpers import read_form
 
 logger = logging.getLogger(__name__)
 
@@ -145,7 +146,7 @@ async def _extract_csrf_candidate(request: web.Request) -> str | None:
     if ctype.startswith("application/x-www-form-urlencoded") or ctype.startswith(
         "multipart/form-data"
     ):
-        form = await request.post()
+        form = await read_form(request)
         value = form.get(csrf.FORM_FIELD)
         if isinstance(value, str):
             return value.strip() or None

@@ -22,7 +22,7 @@ from ...agent import NO_RESPONSE
 from ...llm import LLMUnavailableError
 from ...logging_setup import redact_error
 from ...ratelimit import get_default_limiter
-from ..helpers import client_ip, run_sync
+from ..helpers import client_ip, read_form, run_sync
 
 logger = logging.getLogger(__name__)
 
@@ -112,7 +112,7 @@ async def send(request: web.Request) -> web.Response:
             status=429,
         )
 
-    form = await request.post()
+    form = await read_form(request)
     text = str(form.get("message", "")).strip()
     if not text:
         if request.headers.get("HX-Request"):
