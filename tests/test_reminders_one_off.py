@@ -472,7 +472,7 @@ async def test_long_scheduled_messages_are_split(monkeypatch):
     events = [
         {"summary": f"{i:03d}" + "x" * 40, "start": "2026-12-01T10:00:00Z"} for i in range(90)
     ]
-    monkeypatch.setattr(reminders, "_list_events_today", AsyncMock(return_value=events))
+    monkeypatch.setattr(reminders, "_list_events", AsyncMock(return_value=events))
     await reminders.send_morning_summary(bot, MagicMock(), "1")
     assert all(e["summary"] in "".join(delivered) for e in events)
 
@@ -523,7 +523,7 @@ async def test_one_off_waiting_to_be_sent_survives_a_restart(tmp_reminders_file,
 async def test_morning_summary_survives_a_short_outage(monkeypatch):
     bot = MagicMock(send_message=_flaky(3))
     fetch = _flaky(2, result=[{"summary": "Dentist", "start": "2026-12-01T10:00:00Z"}])
-    monkeypatch.setattr(reminders, "_list_events_today", fetch)
+    monkeypatch.setattr(reminders, "_list_events", fetch)
 
     await reminders.send_morning_summary(bot, MagicMock(), "1")
 

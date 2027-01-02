@@ -35,6 +35,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from telegram import Bot
 
 from . import paths, runtime_config, timefmt
+from .calendar.chronary import MAX_EVENTS, MAX_LIST_DAYS
 from .mcp_client import McpConnection
 from .telegram_format import escape_v2, send_markdown_v2, send_plain, send_safe
 
@@ -897,11 +898,13 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
 MCP_CALL_TIMEOUT_SECONDS = 30
 
 
-async def _list_events_today(
-    mcp_session: McpConnection, today: str, **extra: Any
+async def _list_events(
+    mcp_session: McpConnection, first_day: str, last_day: str, **extra: Any
 ) -> list[dict[str, Any]]:
     result = await asyncio.wait_for(
-        mcp_session.call_tool("list_events", {"start_date": today, "end_date": today, **extra}),
+        mcp_session.call_tool(
+            "list_events", {"start_date": first_day, "end_date": last_day, **extra}
+        ),
         MCP_CALL_TIMEOUT_SECONDS,
     )
     # A cancelled event isn't happening, and a hold is only a placeholder that
@@ -919,7 +922,7 @@ async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: st
     today = datetime.now(ZoneInfo(tz)).date().isoformat()
     for delay in (*SEND_RETRY_DELAYS_SECONDS, None):
         try:
-            events = await _list_events_today(mcp_session, today)
+            events = await _list_events(mcp_session, today, today)
             break
         except Exception:
             logger.exception("Failed to fetch events for morning summary")
@@ -962,13 +965,23 @@ async def send_pre_event_reminders(
     """Check for events starting within `minutes_before` minutes and notify once."""
     tz_name = runtime_config.timezone_name()
     now = datetime.now(tz=ZoneInfo(tz_name))
-    window_end = now + timedelta(minutes=minutes_before + 5)
+    # list_events refuses a year or more, which would stop every alert.
+    minutes = min(minutes_before, (MAX_LIST_DAYS - 2) * 24 * 60)
+    window_end = now + timedelta(minutes=minutes + 5)
 
     for key in [k for k, start in _reminded_events.items() if start < now]:
         del _reminded_events[key]
 
     try:
-        events = await _list_events_today(mcp_session, now.date().isoformat(), max_results=50)
+        # Through the day the window ends on: an event just after midnight, or a
+        # lead time of many hours, needs tomorrow's events too. The list begins
+        # with today's past events, so ask for as many as possible.
+        events = await _list_events(
+            mcp_session,
+            now.date().isoformat(),
+            window_end.date().isoformat(),
+            max_results=MAX_EVENTS,
+        )
     except Exception:
         logger.exception("Failed to fetch events for pre-event check")
         return
