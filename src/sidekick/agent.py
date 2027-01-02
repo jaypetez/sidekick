@@ -409,8 +409,10 @@ class SidekickAgent:
         ``tool_use`` without its ``tool_result``, which the API would reject
         on the next message.
         """
+        # Looked up before waiting for the lock: if the chat is reset while this
+        # turn is queued, it must not end up in the new history.
+        history = self.conversation_history.setdefault(chat_id, [])
         async with self._lock_for(chat_id):
-            history = self.conversation_history.setdefault(chat_id, [])
             working = [*history, {"role": "user", "content": user_text}]
             self._trim_history(working)
             first_message = working[0]

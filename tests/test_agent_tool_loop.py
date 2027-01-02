@@ -653,3 +653,35 @@ async def test_empty_end_turn_gets_placeholder_and_valid_history(content):
 
     assert reply == "(no response)"
     assert agent.conversation_history[42][-1] == {"role": "assistant", "content": reply}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("finishes_last", ["before reset", "after reset"])
+async def test_reset_drops_queued_turn_and_keeps_later_one(finishes_last):
+    """A turn still queued at /reset must not land in the new history, nor replace it."""
+    release = {text: asyncio.Event() for text in ("first", "before reset", "after reset")}
+
+    async def chat(*, messages, **_kwargs):
+        text = messages[-1]["content"]
+        await release[text].wait()
+        return _text_response(f"re: {text}")
+
+    agent = _make_agent(llm=SimpleNamespace(chat=chat, model="m"))
+    first = asyncio.create_task(agent.process_message(1, "first"))
+    await asyncio.sleep(0)
+    queued = asyncio.create_task(agent.process_message(1, "before reset"))
+    await asyncio.sleep(0)
+    agent.clear_history(1)
+    later = asyncio.create_task(agent.process_message(1, "after reset"))
+    await asyncio.sleep(0)
+
+    turns = {"before reset": queued, "after reset": later}
+    release["first"].set()
+    await first
+    for text in sorted(turns, key=lambda t: t == finishes_last):
+        release[text].set()
+        assert await turns[text] == f"re: {text}"
+
+    assert [m["content"] for m in agent.conversation_history[1] if m["role"] == "user"] == [
+        "after reset"
+    ]
