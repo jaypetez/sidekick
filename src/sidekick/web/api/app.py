@@ -73,27 +73,27 @@ def make_api_app() -> web.Application:
     api.router.add_get("/config", system_routes.config, name="api.config")
 
     api.router.add_get("/tasks", tasks_routes.index, name="api.tasks.index")
-    api.router.add_get("/tasks/{list_name}", tasks_routes.detail, name="api.tasks.detail")
+    api.router.add_get("/tasks/{list_name:[^/]+}", tasks_routes.detail, name="api.tasks.detail")
     api.router.add_post(
-        "/tasks/{list_name}/items", tasks_routes.add_item, name="api.tasks.add_item"
+        "/tasks/{list_name:[^/]+}/items", tasks_routes.add_item, name="api.tasks.add_item"
     )
     api.router.add_post(
-        "/tasks/{list_name}/items/{title}/complete",
+        "/tasks/{list_name:[^/]+}/items/{title:[^/]+}/complete",
         tasks_routes.complete_item,
         name="api.tasks.complete_item",
     )
     api.router.add_delete(
-        "/tasks/{list_name}/items/{title}",
+        "/tasks/{list_name:[^/]+}/items/{title:[^/]+}",
         tasks_routes.delete_item,
         name="api.tasks.delete_item",
     )
     api.router.add_post(
-        "/tasks/{list_name}/clear-completed",
+        "/tasks/{list_name:[^/]+}/clear-completed",
         tasks_routes.clear_completed,
         name="api.tasks.clear_completed",
     )
     api.router.add_delete(
-        "/tasks/{list_name}", tasks_routes.delete_list, name="api.tasks.delete_list"
+        "/tasks/{list_name:[^/]+}", tasks_routes.delete_list, name="api.tasks.delete_list"
     )
 
     api.router.add_get("/reminders", reminders_routes.index, name="api.reminders.index")
