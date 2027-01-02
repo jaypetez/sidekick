@@ -7,7 +7,7 @@ import pytest
 
 from sidekick.cli.client import ApiClient, CliError, default_base_url
 
-from .conftest import envelope_err, envelope_ok
+from .conftest import CSRF_TOKEN, envelope_err, envelope_ok
 
 
 def test_default_base_url_respects_env(monkeypatch):
@@ -173,6 +173,51 @@ def test_bearer_token_skips_csrf_fetch(monkeypatch):
     client.post("/api/chat", json_body={"text": "hi"})
     client.close()
     assert paths == ["/api/chat"]
+
+
+def test_token_for_a_server_without_one_still_writes():
+    """Such a server ignores the bearer token and wants a CSRF token."""
+    seen: list[tuple[str, str | None]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        csrf = request.headers.get("X-CSRF-Token")
+        seen.append((request.url.path, csrf))
+        if request.url.path == "/_csrf":
+            return httpx.Response(200, json={"csrf": CSRF_TOKEN})
+        if csrf != CSRF_TOKEN:
+            return httpx.Response(
+                403, json=envelope_err("forbidden", "CSRF token missing or invalid")
+            )
+        return httpx.Response(200, json=envelope_ok({"done": True}))
+
+    client = ApiClient(base_url="http://test", token="stray")
+    client._client.close()
+    client._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    assert client.post("/api/a", json_body={}) == {"done": True}
+    assert client.delete("/api/b") == {"done": True}
+    client.close()
+    assert seen == [
+        ("/api/a", None),
+        ("/_csrf", None),
+        ("/api/a", CSRF_TOKEN),
+        ("/api/b", CSRF_TOKEN),
+    ]
+
+
+def test_other_refusals_are_not_retried():
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        return httpx.Response(403, json=envelope_err("forbidden", "not allowed"))
+
+    client = ApiClient(base_url="http://test", token="tok")
+    client._client.close()
+    client._client = httpx.Client(base_url="http://test", transport=httpx.MockTransport(handler))
+    with pytest.raises(CliError, match="not allowed"):
+        client.post("/api/a", json_body={})
+    client.close()
+    assert paths == ["/api/a"]
 
 
 def test_csrf_fetch_failure_is_cli_error(monkeypatch):

@@ -64,6 +64,11 @@ def path_segment(value: str) -> str:
     return quote(value, safe="")
 
 
+def _wants_csrf_token(response: httpx.Response) -> bool:
+    """Whether the server refused a request only because it had no CSRF token."""
+    return response.status_code == 403 and "CSRF token" in response.text
+
+
 class ApiClient:
     """Tiny synchronous wrapper around ``httpx.Client``.
 
@@ -143,17 +148,24 @@ class ApiClient:
         sent = False
         try:
             headers: dict[str, str] = {}
-            if method.upper() not in _SAFE_METHODS and not self._token:
+            # Once fetched, a CSRF token is needed: see below.
+            if method.upper() not in _SAFE_METHODS and (not self._token or self._csrf):
                 headers["X-CSRF-Token"] = self._csrf_token()
-            sent = True
-            response = self._client.request(
-                method,
-                path,
-                params=params,
-                json=json_body if json_body is not None else None,
-                headers=headers,
-                timeout=timeout if timeout is not None else self._client.timeout,
-            )
+            while True:
+                sent = True
+                response = self._client.request(
+                    method,
+                    path,
+                    params=params,
+                    json=json_body if json_body is not None else None,
+                    headers=headers,
+                    timeout=timeout if timeout is not None else self._client.timeout,
+                )
+                if headers or not _wants_csrf_token(response):
+                    break
+                # A server without a token ignores ours. Nothing was done yet.
+                sent = False
+                headers["X-CSRF-Token"] = self._csrf_token()
         except httpx.RequestError as exc:
             if sent and isinstance(exc, httpx.ReadTimeout) and method.upper() not in _SAFE_METHODS:
                 raise CliError(
