@@ -8,6 +8,8 @@ without a header-injecting extension. The two paths share the same
 
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 import pytest_asyncio
 
@@ -259,3 +261,53 @@ async def test_logout_clears_session(auth_client):
 async def test_bearer_still_authenticates_after_login_added(auth_client):
     resp = await auth_client.get("/", headers={"Authorization": "Bearer s3cret-token"})
     assert resp.status == 200
+
+
+@pytest.mark.parametrize(
+    ("headers", "body"),
+    [
+        ({"Authorization": b"Bearer \xff"}, b""),
+        ({"X-CSRF-Token": b"\xff"}, b""),
+        ({"Content-Type": b"application/x-www-form-urlencoded"}, b"_csrf=\xff"),
+        ({"Content-Type": b"application/x-www-form-urlencoded; charset=nope"}, b"_csrf=a"),
+        ({"Content-Type": b"application/x-www-form-urlencoded; charset=utf-7"}, b"_csrf=+2AA-"),
+        ({"Content-Type": b"multipart/form-data"}, b"_csrf=a"),
+        ({"Content-Type": b"multipart/form-data", "X-CSRF-Token": None}, b"_csrf=a"),
+        ({"Content-Type": b"multipart/form-data; boundary=b"}, b"--b\r\nbad header\r\n\r\nx"),
+        (
+            {"Content-Type": b"multipart/form-data; boundary=b"},
+            b'--b\r\nContent-Disposition: form-data; name="_csrf"\r\n'
+            b"Content-Transfer-Encoding: nope\r\n\r\nx\r\n--b--\r\n",
+        ),
+    ],
+    ids=[
+        "bearer",
+        "header",
+        "form",
+        "charset",
+        "utf-7",
+        "boundary",
+        "boundary after csrf",
+        "part header",
+        "part encoding",
+    ],
+)
+@pytest.mark.asyncio
+async def test_unreadable_request_is_refused_without_a_server_error(auth_client, headers, body):
+    """Raw sockets: HTTP clients won't send these."""
+    token = await _csrf(auth_client)
+    jar = auth_client.session.cookie_jar.filter_cookies(auth_client.make_url("/"))
+    sent = {
+        "Host": b"localhost",
+        "Connection": b"close",
+        "Cookie": "; ".join(f"{k}={m.value}" for k, m in jar.items()).encode(),
+        "Content-Length": str(len(body)).encode(),
+        **{k: token.encode() if v is None else v for k, v in headers.items()},
+    }
+    reader, writer = await asyncio.open_connection(auth_client.host, auth_client.port)
+    lines = [b"POST /login HTTP/1.1", *(k.encode() + b": " + v for k, v in sent.items())]
+    writer.write(b"\r\n".join(lines) + b"\r\n\r\n" + body)
+    status = int((await reader.read()).split(b" ", 2)[1])
+    writer.close()
+
+    assert status in (400, 401, 403)

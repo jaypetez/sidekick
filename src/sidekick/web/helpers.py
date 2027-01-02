@@ -8,12 +8,26 @@ module re-exports it so existing handler imports keep working.
 from __future__ import annotations
 
 import os
+from typing import TYPE_CHECKING, Any
 
 from aiohttp import web
+from aiohttp.http_exceptions import HttpProcessingError
 
 from ..util import run_sync
 
-__all__ = ["client_ip", "run_sync"]
+if TYPE_CHECKING:
+    from multidict import MultiDictProxy
+
+__all__ = ["client_ip", "read_form", "run_sync"]
+
+
+async def read_form(request: web.Request) -> MultiDictProxy[Any]:
+    """The submitted form; 400 if it can't be read (bad charset, no boundary, ...)."""
+    try:
+        return await request.post()
+    except (HttpProcessingError, LookupError, RuntimeError, ValueError) as exc:
+        # RuntimeError: an unknown Content-Transfer-Encoding of a part.
+        raise web.HTTPBadRequest(reason="The form could not be read") from exc
 
 
 def _trust_proxy() -> bool:

@@ -22,7 +22,7 @@ from ... import runtime_config, timefmt
 from ...calendar.base import RecurringEventError
 from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
-from ..helpers import run_sync
+from ..helpers import read_form, run_sync
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +78,7 @@ async def index(request: web.Request) -> dict[str, Any]:
 
 async def create(request: web.Request) -> web.Response:
     provider = _provider(request)
-    form = await request.post()
+    form = await read_form(request)
     summary = str(form.get("summary", "")).strip()
     start_dt = str(form.get("start_datetime", "")).strip()
     end_dt = str(form.get("end_datetime", "")).strip()
@@ -108,7 +108,7 @@ async def create(request: web.Request) -> web.Response:
 async def update(request: web.Request) -> web.Response:
     provider = _provider(request)
     event_id = request.match_info["id"]
-    form = await request.post()
+    form = await read_form(request)
 
     args: dict[str, Any] = {"event_id": event_id}
     for key in ("summary", "description", "location", "start_datetime", "end_datetime"):
@@ -134,7 +134,7 @@ async def update(request: web.Request) -> web.Response:
 async def delete(request: web.Request) -> web.Response:
     provider = _provider(request)
     event_id = request.match_info["id"]
-    form = await request.post()
+    form = await read_form(request)
     args: dict[str, Any] = {"event_id": event_id}
     occurrence_start = str(form.get("occurrence_start", "")).strip()
     if occurrence_start:

@@ -16,7 +16,7 @@ import aiohttp_jinja2
 from aiohttp import web
 
 from ...logging_setup import redact_error
-from ..helpers import run_sync
+from ..helpers import read_form, run_sync
 
 logger = logging.getLogger(__name__)
 
@@ -51,7 +51,7 @@ async def detail(request: web.Request) -> dict[str, Any]:
 async def add_item(request: web.Request) -> web.Response:
     store = _store(request)
     list_name = request.match_info["list_name"]
-    form = await request.post()
+    form = await read_form(request)
     title = str(form.get("title", "")).strip()
     if not title:
         raise web.HTTPBadRequest(reason="title is required")

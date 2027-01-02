@@ -8,6 +8,7 @@ import aiohttp_jinja2
 from aiohttp import web
 
 from ...services import memory as memory_service
+from ..helpers import read_form
 
 MEMORY_STORE_KEY = "memory_store"
 
@@ -26,7 +27,7 @@ async def index(request: web.Request) -> dict[str, Any]:
 
 
 async def create(request: web.Request) -> web.Response:
-    form = await request.post()
+    form = await read_form(request)
     content = str(form.get("content", "")).strip()
     result = await memory_service.add(store_from(request), content)
     if "error" in result:
