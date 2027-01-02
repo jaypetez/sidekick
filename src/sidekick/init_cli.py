@@ -17,10 +17,11 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dotenv import load_dotenv
 
-from . import paths
+from . import paths, runtime_config
 
 
 def _id_of(obj: Any) -> Any:
@@ -72,8 +73,19 @@ def main() -> None:
         )
         sys.exit(1)
 
+    # Same reason; the bot treats a blank value as the default too.
+    timezone = runtime_config.timezone_name().strip()
+    try:
+        ZoneInfo(timezone)
+    except (ZoneInfoNotFoundError, ValueError, OSError):
+        print(
+            f"TIMEZONE is not a known time zone: {timezone!r}. Use a name like "
+            "America/Chicago. Nothing was created.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
     client = Chronary(api_key=api_key)
-    timezone = os.getenv("TIMEZONE", "America/Chicago")
 
     print("Creating Chronary agent for sidekick...")
     agent = client.agents.create(name="sidekick", type="ai")
