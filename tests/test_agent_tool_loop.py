@@ -685,3 +685,71 @@ async def test_reset_drops_queued_turn_and_keeps_later_one(finishes_last):
     assert [m["content"] for m in agent.conversation_history[1] if m["role"] == "user"] == [
         "after reset"
     ]
+
+
+def _thinking(kind: str = "thinking") -> SimpleNamespace:
+    return SimpleNamespace(type=kind, thinking="hm", signature="sig")
+
+
+def _sent_thinking(messages) -> bool:
+    return any(
+        b["type"] in ("thinking", "redacted_thinking")
+        for m in messages
+        if isinstance(m["content"], list)
+        for b in m["content"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_thinking_is_sent_back_within_a_turn_but_not_kept_after_it():
+    """The prompt changes between turns, and Claude then rejects old thinking."""
+    sent = []
+    tool = _tool_use_response("list_events", {})
+    tool.content.insert(0, _thinking())
+    final = _text_response("You're free")
+    final.content.insert(0, _thinking("redacted_thinking"))
+    responses = [tool, final, _text_response("Sure")]
+
+    async def chat(*, messages, **_kwargs):
+        sent.append(list(messages))
+        return responses[len(sent) - 1]
+
+    agent = _make_agent(llm=SimpleNamespace(chat=chat, model="m"))
+    agent.session.call_tool = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(text="[]")])
+    )
+
+    await agent.process_message(1, "am I free?")
+    await agent.process_message(1, "book it")
+
+    assert [_sent_thinking(messages) for messages in sent] == [False, True, False]
+    # Nothing else is lost: question, tool call, tool result, answer, new question.
+    assert [m["role"] for m in sent[2]] == ["user", "assistant", "user", "assistant", "user"]
+    assert [b["type"] for b in sent[2][1]["content"]] == ["tool_use"]
+
+
+@pytest.mark.asyncio
+async def test_retry_without_history_leaves_out_this_turns_thinking():
+    sent = []
+    tool = _tool_use_response("list_events", {})
+    tool.content.insert(0, _thinking())
+
+    async def chat(*, messages, **_kwargs):
+        sent.append(list(messages))
+        if len(sent) == 2:
+            raise _bad_request("prompt is too long")
+        return tool if len(sent) == 1 else _text_response("ok")
+
+    agent = _make_agent(llm=SimpleNamespace(chat=chat, model="m"))
+    agent.conversation_history[1] = [
+        {"role": "user", "content": "old"},
+        {"role": "assistant", "content": "older"},
+    ]
+    agent.session.call_tool = AsyncMock(
+        return_value=SimpleNamespace(content=[SimpleNamespace(text="[]")])
+    )
+
+    await agent.process_message(1, "am I free?")
+
+    assert len(sent[2]) == 3
+    assert not _sent_thinking(sent[2])

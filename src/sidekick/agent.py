@@ -251,6 +251,27 @@ def _storable(content: list[Any]) -> list[Any]:
     return [dict(vars(b)) if isinstance(b, SimpleNamespace) else b for b in content]
 
 
+def _without_thinking(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``messages`` without the model's thinking blocks.
+
+    Claude accepts a thinking block only while the system prompt, the tools and
+    the earlier messages are what they were when it was written. Ours change
+    every minute (the time is in the prompt), so a kept block would get the
+    next request rejected. All of them have to go, never just some.
+    """
+
+    def is_thinking(block: Any) -> bool:
+        kind = block.get("type") if isinstance(block, dict) else getattr(block, "type", None)
+        return kind in ("thinking", "redacted_thinking")
+
+    return [
+        {**m, "content": [b for b in m["content"] if not is_thinking(b)]}
+        if isinstance(m["content"], list)
+        else m
+        for m in messages
+    ]
+
+
 def _join_texts(texts: list[str]) -> str:
     """Join the texts of one turn, leaving out blanks and word-for-word repeats."""
     return "\n\n".join(dict.fromkeys(t for t in texts if t))
@@ -427,7 +448,7 @@ class SidekickAgent:
             # Commit, unless the chat was reset (/reset, web "clear") while
             # this turn was running — then the reset wins.
             if self.conversation_history.get(chat_id) is history:
-                history[:] = working
+                history[:] = _without_thinking(working)
             if dropped_earlier_turns:
                 reply = f"{HISTORY_DROPPED_NOTE}\n\n{reply}"
             return reply
@@ -458,8 +479,9 @@ class SidekickAgent:
                     raise
                 logger.warning("LLM rejected the request; retrying without history: %s", e)
                 system += HISTORY_DROPPED_PROMPT  # for the rest of this turn
-                response = await self._call_llm(system, history[turn_start:])
-                del history[:turn_start]
+                this_turn = _without_thinking(history[turn_start:])
+                response = await self._call_llm(system, this_turn)
+                history[:] = this_turn
                 turn_start = 0
 
             if response.stop_reason == "end_turn":
