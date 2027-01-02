@@ -117,10 +117,13 @@ class ChronaryProvider(CalendarProvider):
         # so ask from whichever midnight comes first (one second early, since
         # the docs say "starting after") and drop other days' events below.
         midnights = (first.replace(tzinfo=tz), first.replace(tzinfo=UTC))
+        # Counted back from the next midnight: where clocks go back at midnight,
+        # 23:59:59 comes twice and would mean the first one.
+        day_after = (last + timedelta(days=1)).replace(tzinfo=tz)
         events = self._events_where(
             lambda e: _starts_on(e, tz, first.date(), last.date()),
             start_after=min(midnights) - timedelta(seconds=1),
-            start_before=last.replace(hour=23, minute=59, second=59, tzinfo=tz),
+            start_before=day_after.astimezone(UTC) - timedelta(seconds=1),
             limit=max_results,
         )
         # Events already in progress come first, but only fill the room that is

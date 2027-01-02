@@ -873,3 +873,21 @@ def test_events_in_progress_do_not_push_out_the_windows_own():
     client.events.list.reset_mock()
     assert _ids(provider, "2026-11-19", "2026-11-19", max_results=3) == ["day0", "day1", "day2"]
     client.events.list.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("day", "last_second"),
+    [
+        ("2027-04-03", "2027-04-04T03:59:59Z"),  # clocks go back at midnight: 23:00 comes twice
+        ("2027-09-04", "2027-09-05T03:59:59Z"),  # and forward: the next day starts at 01:00
+        ("2027-06-01", "2027-06-02T03:59:59Z"),
+    ],
+)
+def test_list_events_reaches_the_real_end_of_the_day(day, last_second):
+    client = MagicMock()
+    client.events.list.return_value = []
+    provider = _make_provider(client=client, timezone="America/Santiago")
+
+    provider.list_events({"start_date": day, "end_date": day})
+
+    assert client.events.list.call_args_list[0].kwargs["start_before"] == last_second
