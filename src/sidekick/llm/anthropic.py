@@ -11,6 +11,11 @@ import anthropic
 from .. import runtime_config
 from .base import LLMClient, LLMConfigError
 
+# Thinking counts toward this, and newer models think by default: with 1024 they
+# could run out before the answer began. 8192 is the most the SDK allows without
+# streaming on every model.
+MAX_TOKENS = 8192
+
 
 class AnthropicClient(LLMClient):
     def __init__(self, *, model: str | None = None, api_key: str | None = None) -> None:
@@ -29,7 +34,7 @@ class AnthropicClient(LLMClient):
         system: str,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]],
-        max_tokens: int = 1024,
+        max_tokens: int = MAX_TOKENS,
     ) -> Any:
         return await self._client.messages.create(
             model=self.model,

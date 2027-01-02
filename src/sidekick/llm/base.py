@@ -38,6 +38,8 @@ class LLMClient(ABC):
     ) -> Any:
         """Run one LLM round-trip and return the provider's raw response.
 
+        Each client has its own default for ``max_tokens``.
+
         Callers inspect `.stop_reason` and iterate `.content` blocks.
         """
 
