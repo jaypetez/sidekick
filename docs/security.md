@@ -71,9 +71,11 @@ only intended user. The threat model assumes:
   open redirect).
 - **Sessions**: an encrypted cookie (`HttpOnly`, `SameSite=Lax`) bound to
   the token — rotating the token logs everyone out — that expires after 7
-  days. The cookie key comes from `SIDEKICK_WEB_SESSION_SECRET` (ignored,
-  with an error log, if shorter than 32 bytes) or a generated
-  `web_session.secret` file (0600) in the config dir.
+  days. Signing out removes the cookie from that browser only; a copy of it
+  keeps working until then. If a cookie or a device may have been stolen,
+  change `SIDEKICK_WEB_AUTH_TOKEN` and restart. The cookie key comes from
+  `SIDEKICK_WEB_SESSION_SECRET` (ignored, with an error log, if shorter than
+  32 bytes) or a generated `web_session.secret` file (0600) in the config dir.
 - **DNS rebinding**: when auth is off, requests whose `Host` header isn't a
   loopback name (or listed in `SIDEKICK_WEB_ALLOWED_HOSTS`) get `421`, so a
   malicious page that rebinds its hostname to `127.0.0.1` can't drive the
@@ -85,7 +87,11 @@ only intended user. The threat model assumes:
   and the Chronary webhook route.
 - **Rate limits**: `POST /chat` (the browser chat) uses the shared bucket,
   keyed by client address; failed logins are limited to 10 per 5 minutes
-  per client address. `POST /api/chat` is **not** rate-limited (it needs
+  per client address. That limit keeps the log short; it doesn't stop a correct
+  guess, and wrong bearer tokens aren't counted. What protects the dashboard
+  is a token nobody can guess, such as the output of
+  `python -c "import secrets; print(secrets.token_urlsafe(32))"`.
+  `POST /api/chat` is **not** rate-limited (it needs
   the token whenever auth is on). `X-Forwarded-For` is ignored unless
   `SIDEKICK_WEB_TRUST_PROXY=true` — set it only behind a reverse proxy that
   overwrites the header.
