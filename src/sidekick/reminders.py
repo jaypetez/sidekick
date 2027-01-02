@@ -1003,6 +1003,8 @@ def _events_from_tool_result(content: list[Any]) -> list[dict[str, Any]]:
     parsed: Any = json.loads(text)
     if isinstance(parsed, list):
         return parsed
+    if isinstance(parsed, dict) and isinstance(parsed.get("events"), list):
+        return list(parsed["events"])  # cut short: there were more events than asked for
     if isinstance(parsed, dict) and "error" in parsed:
         raise ValueError(f"list_events failed: {parsed['error']}")
     raise ValueError(f"list_events returned {type(parsed).__name__}, expected a list")
