@@ -7,7 +7,9 @@ do the right routing, calling `agent.clear_history`, `agent.set_personality`,
 """
 
 import asyncio
+import json
 import os
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -271,6 +273,7 @@ def test_main_builds_application_and_starts_polling(monkeypatch):
     fake_builder.application_class.return_value = fake_builder
     fake_builder.token.return_value = fake_builder
     fake_builder.concurrent_updates.return_value = fake_builder
+    fake_builder.defaults.return_value = fake_builder
     fake_builder.post_shutdown.return_value = fake_builder
     fake_builder.build.return_value = fake_app
 
@@ -539,3 +542,41 @@ async def test_bootstrap_starts_web_when_llm_cannot_be_built(monkeypatch):
 
     bot_data["shutdown_event"].set()
     await bot_data["mcp_task"]
+
+
+@pytest.mark.asyncio
+async def test_group_reply_is_sent_even_if_the_question_was_deleted(monkeypatch):
+    """Group replies quote the message, which Telegram refuses once it is gone."""
+    from telegram import Chat, Message, User
+    from telegram.request import HTTPXRequest
+
+    from sidekick.telegram_format import reply_safe
+
+    started = []
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "12345:test-token-not-real")
+    monkeypatch.setattr(
+        bot_module.SidekickApplication, "run_polling", lambda self, **_kw: started.append(self)
+    )
+    bot_module.main()
+
+    sent = []
+
+    async def do_request(_self, url, method, request_data=None, **_kwargs):
+        sent.append(request_data.parameters)
+        chat = {"id": -100, "type": "supergroup", "title": "Family"}
+        body = {"ok": True, "result": {"message_id": 2, "date": 0, "chat": chat, "text": "x"}}
+        return 200, json.dumps(body).encode()
+
+    monkeypatch.setattr(HTTPXRequest, "do_request", do_request)
+    question = Message(
+        message_id=1,
+        date=datetime.now(UTC),
+        chat=Chat(id=-100, type="supergroup", title="Family"),
+        from_user=User(id=5, first_name="A", is_bot=False),
+        text="what's on today?",
+    )
+    question.set_bot(started[0].bot)
+
+    await reply_safe(question, "Nothing.")
+
+    assert sent[0]["reply_parameters"] == {"message_id": 1, "allow_sending_without_reply": True}

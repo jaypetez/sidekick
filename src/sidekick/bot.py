@@ -40,6 +40,7 @@ from telegram.ext import (
     Application,
     CommandHandler,
     ContextTypes,
+    Defaults,
     MessageHandler,
     filters,
 )
@@ -834,6 +835,8 @@ def main() -> None:
         .token(token)
         # A slow turn must not hold up other chats, or /reset in its own.
         .concurrent_updates(True)
+        # In groups, replies quote the message. Still send them if it was deleted.
+        .defaults(Defaults(allow_sending_without_reply=True))
         .post_shutdown(post_shutdown)
         .build()
     )
