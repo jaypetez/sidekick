@@ -169,3 +169,24 @@ def test_main_writes_config_owner_only(monkeypatch, tmp_path):
 
     mode = stat.S_IMODE((tmp_path / "config.json").stat().st_mode)
     assert mode == 0o600
+
+
+@pytest.mark.parametrize(
+    ("value", "used"), [("", "America/Chicago"), ("Europe/Oslo", "Europe/Oslo"), ("Chicago", None)]
+)
+def test_timezone_is_settled_before_anything_is_created(monkeypatch, tmp_path, capsys, value, used):
+    """Each run that fails later leaves another agent in Chronary."""
+    monkeypatch.setenv("CHRONARY_API_KEY", "chr_sk_test")
+    monkeypatch.setenv("SIDEKICK_CONFIG_DIR", str(tmp_path))
+    monkeypatch.setenv("TIMEZONE", value)
+    client = _fake_chronary(monkeypatch)
+
+    if used:
+        init_cli.main()
+        assert client.agents.calendars.create.call_args.kwargs["timezone"] == used
+    else:
+        with pytest.raises(SystemExit) as exc:
+            init_cli.main()
+        assert exc.value.code == 1
+        client.agents.create.assert_not_called()
+        assert "'Chicago'" in capsys.readouterr().err
