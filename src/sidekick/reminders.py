@@ -36,7 +36,7 @@ from telegram import Bot
 
 from . import paths, runtime_config, timefmt
 from .mcp_client import McpConnection
-from .telegram_format import escape_v2, send_markdown_v2, send_safe
+from .telegram_format import escape_v2, send_markdown_v2, send_plain, send_safe
 
 if TYPE_CHECKING:
     from .agent import SidekickAgent
@@ -434,7 +434,7 @@ async def _send_missed_notice(agent: "SidekickAgent", reminder: dict[str, Any]) 
         f"(was due {due.strftime('%a %b %d')}, {timefmt.clock(due)})"
     )
     try:
-        await agent.bot.send_message(chat_id=int(chat_id), text=text)
+        await send_plain(agent.bot, int(chat_id), text)
     except Exception:
         logger.exception("Failed to send missed-reminder notice to chat %s", chat_id)
 
@@ -581,7 +581,7 @@ async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None
     except Exception:
         logger.exception("Agent failed to process reminder, sending raw message")
         try:
-            await bot.send_message(chat_id=chat_id, text=f"Reminder: {message}")
+            await send_plain(bot, chat_id, f"Reminder: {message}")
         except Exception:
             logger.exception("Failed to send fallback reminder to chat %s", chat_id)
     finally:
@@ -918,7 +918,7 @@ async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: st
         text = "\n".join(lines)
 
     try:
-        await bot.send_message(chat_id=int(chat_id), text=text)
+        await send_plain(bot, int(chat_id), text)
     except Exception:
         logger.exception("Failed to send morning summary to chat %s", chat_id)
 

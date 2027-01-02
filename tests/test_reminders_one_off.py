@@ -437,3 +437,41 @@ async def test_one_off_text_survives_llm_bad_request(tmp_reminders_file, monkeyp
     await reminders.send_custom_reminder(agent, "Take the bins out", reminder_id="reminder_1")
 
     bot.send_message.assert_awaited_once_with(chat_id=-100999, text="Reminder: Take the bins out")
+
+
+def _strict_bot():
+    """A bot that, like Telegram, refuses messages over 4096 characters."""
+    from telegram.error import BadRequest
+
+    delivered = []
+
+    async def send_message(*, text, **_kwargs):
+        if len(text) > 4096:
+            raise BadRequest("Message is too long")
+        delivered.append(text)
+
+    return MagicMock(send_message=send_message), delivered
+
+
+@pytest.mark.asyncio
+async def test_long_scheduled_messages_are_split(monkeypatch):
+    monkeypatch.setenv("REMINDER_CHAT_ID", "1")
+    bot, delivered = _strict_bot()
+    long_text = "word " * 1000
+
+    agent = MagicMock(bot=bot, process_message=AsyncMock(side_effect=RuntimeError("LLM down")))
+    await reminders.send_custom_reminder(agent, long_text)
+    assert len(delivered) == 2
+
+    delivered.clear()
+    schedule = {"type": "date", "run_at": "2026-12-01T10:00:00+00:00"}
+    await reminders._send_missed_notice(agent, {"message": long_text, "schedule": schedule})
+    assert len(delivered) == 2
+
+    delivered.clear()
+    events = [
+        {"summary": f"{i:03d}" + "x" * 40, "start": "2026-12-01T10:00:00Z"} for i in range(90)
+    ]
+    monkeypatch.setattr(reminders, "_list_events_today", AsyncMock(return_value=events))
+    await reminders.send_morning_summary(bot, MagicMock(), "1")
+    assert all(e["summary"] in "".join(delivered) for e in events)

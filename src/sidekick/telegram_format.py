@@ -87,6 +87,12 @@ async def send_safe(bot: Bot, chat_id: int, text: str, **kwargs: Any) -> Message
     return sent
 
 
+async def send_plain(bot: Bot, chat_id: int, text: str) -> None:
+    """Send ``text`` unformatted, as several messages if it is long."""
+    for part in split_message(text):
+        await bot.send_message(chat_id=chat_id, text=part)
+
+
 async def send_markdown_v2(
     bot: Bot, chat_id: int, text_v2: str, *, plain_text: str, **kwargs: Any
 ) -> Message:
