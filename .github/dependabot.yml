@@ -12,6 +12,11 @@ updates:
       # Drop this once the MCP layer is ported to the 2.0 API.
       - dependency-name: "mcp"
         update-types: ["version-update:semver-major"]
+      # python-telegram-bot 22.8 requires httpx<0.29, so a bump to 0.29 can't be
+      # installed and fails the whole grouped PR. See #191.
+      # Drop this once python-telegram-bot supports httpx 0.29.
+      - dependency-name: "httpx"
+        versions: [">=0.29"]
     groups:
       python-dependencies:
         patterns:
