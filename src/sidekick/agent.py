@@ -368,17 +368,18 @@ class SidekickAgent:
         """Set personality. Accepts a preset name or freeform text. Returns label."""
         style = style.strip()
         if not style or style.lower() == "default":
-            self.personality = ""
+            personality = ""
             label = "default (friendly assistant)"
         elif style.lower() in PERSONALITY_PRESETS:
-            self.personality = PERSONALITY_PRESETS[style.lower()]
+            personality = PERSONALITY_PRESETS[style.lower()]
             label = style.lower()
         else:
-            self.personality = style
+            personality = style
             label = "custom"
         config = _read_config()
-        config["personality"] = self.personality
+        config["personality"] = personality
         _write_config(config)
+        self.personality = personality  # only once it is saved
         return label
 
     def _lock_for(self, chat_id: int | str) -> asyncio.Lock:

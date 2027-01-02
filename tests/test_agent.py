@@ -252,6 +252,16 @@ def test_personality_persists_to_config(tmp_path, monkeypatch):
     assert saved["personality"] == PERSONALITY_PRESETS["pirate"]
 
 
+def test_personality_that_cannot_be_saved_is_not_used(tmp_path, monkeypatch):
+    monkeypatch.setattr("sidekick.agent.CONFIG_FILE", str(tmp_path / "config.json"))
+    agent = _make_agent()
+    agent.set_personality("pirate")
+    with patch("sidekick.agent._write_config", side_effect=PermissionError("read-only")):
+        with pytest.raises(PermissionError):
+            agent.set_personality("snarky")
+    assert agent.personality == PERSONALITY_PRESETS["pirate"]
+
+
 def test_personality_loaded_on_init(tmp_path, monkeypatch):
     config_path = tmp_path / "config.json"
     config_path.write_text(json.dumps({"personality": "Be extremely dramatic."}))
