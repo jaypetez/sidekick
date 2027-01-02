@@ -550,3 +550,23 @@ async def test_cancelled_events_and_holds_are_not_announced():
     reminders._reminded_events.clear()
     await reminders.send_pre_event_reminders(bot, session, "1", 30)
     assert bot.send_message.await_count == 2
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_list_says_when_each_reminder_runs(scheduler, tmp_reminders_file, enabled):
+    """Without the days, an edit ("add Saturday") can only overwrite them."""
+    agent = MagicMock()
+    weekly = reminders.add_reminder(scheduler, agent, "gym", 18, 0, day_of_week="mon,wed,fri")
+    daily = reminders.add_reminder(scheduler, agent, "vitamins", 8, 30)
+    later = (datetime.now(ZoneInfo(TZ)) + timedelta(days=2)).isoformat()
+    once = reminders.add_reminder(scheduler, agent, "call", None, None, run_at=later)
+    for r in (weekly, daily, once):
+        reminders.update_reminder(scheduler, agent, r["id"], enabled=enabled)
+
+    listed = {r["name"]: r["schedule"] for r in reminders.get_all_reminders(scheduler)}
+
+    assert listed == {
+        "gym": {"hour": 18, "minute": 0, "day_of_week": "mon,wed,fri"},
+        "vitamins": {"hour": 8, "minute": 30},
+        "call": {"run_at": later},
+    }

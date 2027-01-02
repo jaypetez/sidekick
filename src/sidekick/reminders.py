@@ -17,6 +17,7 @@ import copy
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -854,9 +855,35 @@ def remove_reminder(scheduler: AsyncIOScheduler, reminder_id: str) -> dict[str, 
     return {"status": "removed", "id": reminder_id}
 
 
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _schedule_info(reminder: dict[str, Any]) -> dict[str, Any]:
+    """The saved schedule without its ``type``, which is reported separately.
+
+    Old reminders can hold numbered days, which APScheduler counts from Monday
+    and cron from Sunday, so those are given by name.
+    """
+    info = {k: v for k, v in reminder["schedule"].items() if k != "type"}
+    days = info.get("day_of_week")
+    if days is not None and "/" not in str(days):
+        info["day_of_week"] = re.sub(r"\b[0-6]\b", lambda m: _WEEKDAYS[int(m[0])], str(days))
+    return info
+
+
 def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
-    """Return info about all active scheduled jobs."""
+    """Return info about all active scheduled jobs.
+
+    ``schedule`` says when a reminder runs (``hour``, ``minute``,
+    ``day_of_week``, ``run_at`` or ``interval_minutes``, as far as they apply).
+    """
     jobs = scheduler.get_jobs()
+    try:
+        file_reminders = _read_reminders_file()
+    except RemindersFileError:
+        logger.exception("Could not read the saved reminders")
+        file_reminders = []
+    saved = {r["id"]: r for r in map(_validate_reminder, file_reminders) if r is not None}
     result: list[dict[str, Any]] = []
     for job in jobs:
         info: dict[str, Any] = {
@@ -876,18 +903,17 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
             info["interval_seconds"] = int(job.trigger.interval.total_seconds())
         elif isinstance(job.trigger, DateTrigger):
             info["type"] = "once"
+        if job.id == "morning_summary":
+            hour, minute = _morning_time().split(":")
+            info["schedule"] = {"hour": int(hour), "minute": int(minute)}
+        elif job.id in saved:
+            info["schedule"] = _schedule_info(saved[job.id])
         result.append(info)
 
     # Also include disabled custom reminders from the file
-    try:
-        file_reminders = _read_reminders_file()
-    except RemindersFileError:
-        logger.exception("Could not list disabled reminders")
-        file_reminders = []
     active_ids = {j.id for j in jobs}
-    for raw in file_reminders:
-        r = _validate_reminder(raw)
-        if r is not None and r["id"] not in active_ids:
+    for r in saved.values():
+        if r["id"] not in active_ids:
             result.append(
                 {
                     "id": r["id"],
@@ -895,6 +921,7 @@ def get_all_reminders(scheduler: AsyncIOScheduler) -> list[dict[str, Any]]:
                     "next_run": None,
                     "paused": True,
                     "type": "once" if r["schedule"]["type"] == "date" else r["schedule"]["type"],
+                    "schedule": _schedule_info(r),
                 }
             )
 

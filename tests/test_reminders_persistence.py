@@ -208,6 +208,14 @@ def test_weekly_reminder_can_go_back_to_daily(tmp_reminders_file, scheduler):
 # --- remove ------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("days", "named"), [("0-4", "mon-fri"), (6, "sun"), ("mon,wed", "mon,wed")]
+)
+def test_listed_days_are_names(days, named):
+    info = reminders._schedule_info({"schedule": {"type": "cron", "day_of_week": days}})
+    assert info == {"day_of_week": named}
+
+
 def test_remove_requires_exact_id(tmp_reminders_file, scheduler):
     """Regression: "a" used to fuzzy-match the first message containing "a"."""
     created = reminders.add_reminder(scheduler, MagicMock(), "water the plants", 9, 0)
