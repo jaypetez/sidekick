@@ -529,3 +529,24 @@ async def test_morning_summary_survives_a_short_outage(monkeypatch):
 
     assert fetch.await_count == 3
     assert "Dentist" in bot.send_message.await_args.kwargs["text"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_events_and_holds_are_not_announced():
+    start = (datetime.now(ZoneInfo(TZ)) + timedelta(minutes=1)).isoformat()
+    events = [
+        {"id": status, "summary": f"is {status}", "start": start, "status": status}
+        for status in ("confirmed", "tentative", "cancelled", "hold")
+    ]
+    content = [MagicMock(text=json.dumps(events))]
+    session = MagicMock(call_tool=AsyncMock(return_value=MagicMock(content=content)))
+    bot = MagicMock(send_message=AsyncMock())
+
+    await reminders.send_morning_summary(bot, session, "1")
+    summary = bot.send_message.await_args.kwargs["text"]
+    assert [e["id"] for e in events if e["summary"] in summary] == ["confirmed", "tentative"]
+
+    bot.send_message.reset_mock()
+    reminders._reminded_events.clear()
+    await reminders.send_pre_event_reminders(bot, session, "1", 30)
+    assert bot.send_message.await_count == 2
