@@ -21,7 +21,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Collection
+from collections.abc import Awaitable, Callable, Collection
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -423,6 +423,11 @@ def _handle_missed_job(agent: "SidekickAgent", event: JobExecutionEvent) -> None
 _notice_tasks: set[asyncio.Task[None]] = set()
 
 
+# Waits between attempts to send a scheduled message, or to load the events for
+# the morning summary: about four minutes, so a router restart loses nothing.
+SEND_RETRY_DELAYS_SECONDS = (5.0, 15.0, 30.0, 60.0, 120.0)
+
+
 async def _send_missed_notice(agent: "SidekickAgent", reminder: dict[str, Any]) -> None:
     chat_id = os.getenv("REMINDER_CHAT_ID")
     if agent.bot is None or not chat_id:
@@ -434,7 +439,7 @@ async def _send_missed_notice(agent: "SidekickAgent", reminder: dict[str, Any]) 
         f"(was due {due.strftime('%a %b %d')}, {timefmt.clock(due)})"
     )
     try:
-        await send_plain(agent.bot, int(chat_id), text)
+        await send_plain(agent.bot, int(chat_id), text, retry_delays=SEND_RETRY_DELAYS_SECONDS)
     except Exception:
         logger.exception("Failed to send missed-reminder notice to chat %s", chat_id)
 
@@ -545,12 +550,17 @@ async def send_custom_reminder(
     their entry is removed from the file after this run, whether or not
     delivery worked (APScheduler has already dropped the job itself). If the
     entry no longer says ``run_at``, the reminder was rescheduled while this
-    run was being delivered, so it is kept.
+    run was being delivered, so it is kept. So is a reminder whose delivery was
+    interrupted by a shutdown: it is delivered after a quick restart.
     """
+    interrupted = False
     try:
         await _deliver_custom_reminder(agent, message)
+    except asyncio.CancelledError:
+        interrupted = True
+        raise
     finally:
-        if reminder_id is not None:
+        if reminder_id is not None and not interrupted:
             _drop_fired_one_off(reminder_id, run_at)
 
 
@@ -569,23 +579,23 @@ async def _deliver_custom_reminder(agent: "SidekickAgent", message: str) -> None
     # A fresh history key per run: two reminders firing at the same minute
     # must not share (and interleave) one conversation.
     run_chat_id = f"{_REMINDER_CHAT_ID}:{uuid.uuid4().hex}"
+    send: Callable[..., Awaitable[Any]] = send_safe
     try:
         response = await agent.process_message(run_chat_id, message)
         if response in (NO_RESPONSE, CUT_OFF_NOTE):
             # Nothing to deliver from the model; the reminder text still matters.
             response = f"Reminder: {message}"
-        # Same escaping as normal chat replies: legacy "Markdown" rejected
-        # many free-form LLM replies, dropping the answer for the bare
-        # fallback text.
-        await send_safe(bot, chat_id, response)
     except Exception:
         logger.exception("Agent failed to process reminder, sending raw message")
-        try:
-            await send_plain(bot, chat_id, f"Reminder: {message}")
-        except Exception:
-            logger.exception("Failed to send fallback reminder to chat %s", chat_id)
+        response, send = f"Reminder: {message}", send_plain
     finally:
         agent.clear_history(run_chat_id)
+    try:
+        # Only the sending is repeated, never the agent's turn: it may have
+        # called tools.
+        await send(bot, chat_id, response, retry_delays=SEND_RETRY_DELAYS_SECONDS)
+    except Exception:
+        logger.exception("Failed to send reminder to chat %s", chat_id)
 
 
 def _weekday_names(day_of_week: str) -> str:
@@ -896,11 +906,15 @@ async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: st
     """Fetch today's events and send a morning briefing."""
     tz = runtime_config.timezone_name()
     today = datetime.now(ZoneInfo(tz)).date().isoformat()
-    try:
-        events = await _list_events_today(mcp_session, today)
-    except Exception:
-        logger.exception("Failed to fetch events for morning summary")
-        return
+    for delay in (*SEND_RETRY_DELAYS_SECONDS, None):
+        try:
+            events = await _list_events_today(mcp_session, today)
+            break
+        except Exception:
+            logger.exception("Failed to fetch events for morning summary")
+            if delay is None:
+                return
+        await asyncio.sleep(delay)
 
     if not events:
         text = f"Good morning! No events on the calendar for today ({today})."
@@ -918,7 +932,7 @@ async def send_morning_summary(bot: Bot, mcp_session: McpConnection, chat_id: st
         text = "\n".join(lines)
 
     try:
-        await send_plain(bot, int(chat_id), text)
+        await send_plain(bot, int(chat_id), text, retry_delays=SEND_RETRY_DELAYS_SECONDS)
     except Exception:
         logger.exception("Failed to send morning summary to chat %s", chat_id)
 

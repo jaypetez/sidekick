@@ -53,3 +53,9 @@ def tmp_reminders_file(tmp_path, monkeypatch):
     path = str(tmp_path / "reminders.json")
     monkeypatch.setattr("sidekick.reminders.REMINDERS_FILE", path)
     return path
+
+
+@pytest.fixture(autouse=True)
+def no_waits_between_scheduled_sends(monkeypatch):
+    """A test whose Telegram or calendar fails must not wait minutes for the retries."""
+    monkeypatch.setattr("sidekick.reminders.SEND_RETRY_DELAYS_SECONDS", (0, 0, 0))

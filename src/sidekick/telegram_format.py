@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from telegram.constants import MessageLimit, ParseMode
@@ -75,22 +77,28 @@ def split_message(text: str, limit: int = MessageLimit.MAX_TEXT_LENGTH) -> list[
     return [part for part in parts if part.strip()] or [text]
 
 
-async def send_safe(bot: Bot, chat_id: int, text: str, **kwargs: Any) -> Message:
+async def send_safe(
+    bot: Bot, chat_id: int, text: str, *, retry_delays: Sequence[float] = (), **kwargs: Any
+) -> Message:
     """Send ``text`` as MarkdownV2 with a plain-text fallback.
 
     Long text goes out as several messages; returns the last resulting
     :class:`telegram.Message`. ``kwargs`` are forwarded to
-    :meth:`Bot.send_message` (e.g. ``disable_notification``).
+    :meth:`Bot.send_message` (e.g. ``disable_notification``). See
+    :func:`_with_retry` for ``retry_delays``.
     """
     for part in split_message(text):
-        sent = await send_markdown_v2(bot, chat_id, escape_v2(part), plain_text=part, **kwargs)
+        send = partial(send_markdown_v2, bot, chat_id, escape_v2(part), plain_text=part, **kwargs)
+        sent = await _with_retry(send, retry_delays)
     return sent
 
 
-async def send_plain(bot: Bot, chat_id: int, text: str) -> None:
+async def send_plain(
+    bot: Bot, chat_id: int, text: str, *, retry_delays: Sequence[float] = ()
+) -> None:
     """Send ``text`` unformatted, as several messages if it is long."""
     for part in split_message(text):
-        await bot.send_message(chat_id=chat_id, text=part)
+        await _with_retry(partial(bot.send_message, chat_id=chat_id, text=part), retry_delays)
 
 
 async def send_markdown_v2(
@@ -118,15 +126,16 @@ REPLY_RETRY_DELAYS_SECONDS = (1.0, 3.0, 10.0)
 MAX_RETRY_AFTER_SECONDS = 60.0
 
 
-async def _reply_with_retry(message: Message, **kwargs: Any) -> Message:
-    """``message.reply_text``, repeated after temporary errors.
+async def _with_retry(send: Callable[[], Awaitable[Message]], delays: Sequence[float]) -> Message:
+    """``send()``, repeated after temporary errors with these waits in between.
 
     After a timeout Telegram may already have delivered the message, so this can
-    send it twice. That is better than an action without any confirmation.
+    send it twice. That is better than an action without any confirmation, or a
+    reminder that never arrives.
     """
-    for delay in REPLY_RETRY_DELAYS_SECONDS:
+    for delay in delays:
         try:
-            return await message.reply_text(**kwargs)
+            return await send()
         except BadRequest:
             raise  # a NetworkError subclass, but resending won't help
         except RetryAfter as exc:
@@ -135,11 +144,11 @@ async def _reply_with_retry(message: Message, **kwargs: Any) -> Message:
             if seconds > MAX_RETRY_AFTER_SECONDS:
                 raise
             delay = max(delay, seconds)
-            logger.warning("Telegram asked to wait %.0f s before sending a reply", delay)
+            logger.warning("Telegram asked to wait %.0f s before sending a message", delay)
         except NetworkError as exc:
-            logger.warning("Reply not sent (%s); retrying in %.0f s", exc, delay)
+            logger.warning("Message not sent (%s); retrying in %.0f s", exc, delay)
         await asyncio.sleep(delay)
-    return await message.reply_text(**kwargs)
+    return await send()
 
 
 async def reply_safe(message: Message, text: str, **kwargs: Any) -> Message:
@@ -150,10 +159,15 @@ async def reply_safe(message: Message, text: str, **kwargs: Any) -> Message:
     """
     for part in split_message(text):
         try:
-            sent = await _reply_with_retry(
-                message, text=escape_v2(part), parse_mode=ParseMode.MARKDOWN_V2, **kwargs
+            send = partial(
+                message.reply_text,
+                text=escape_v2(part),
+                parse_mode=ParseMode.MARKDOWN_V2,
+                **kwargs,
             )
+            sent = await _with_retry(send, REPLY_RETRY_DELAYS_SECONDS)
         except BadRequest:
             logger.warning("Telegram rejected MarkdownV2 reply; resending as plain text")
-            sent = await _reply_with_retry(message, text=part, **kwargs)
+            send = partial(message.reply_text, text=part, **kwargs)
+            sent = await _with_retry(send, REPLY_RETRY_DELAYS_SECONDS)
     return sent
