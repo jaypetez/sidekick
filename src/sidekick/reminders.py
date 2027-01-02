@@ -22,7 +22,7 @@ import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Collection
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo
@@ -370,6 +370,11 @@ def _parse_run_at(value: Any, tz: str) -> datetime:
         raise ValueError(f"run_at is not a valid ISO-8601 date-time: {value!r}") from exc
     if when.tzinfo is None:
         when = when.replace(tzinfo=ZoneInfo(tz))
+    try:
+        # Room to convert it to any timezone, which the scheduler will do.
+        when.astimezone(UTC) + timedelta(days=2)
+    except OverflowError as exc:
+        raise ValueError(f"run_at is out of range: {value!r}") from exc
     return when
 
 
@@ -778,6 +783,8 @@ def update_reminder(
 
         updated = copy.deepcopy(reminders[index])
         if message is not None:
+            if not message.strip():
+                raise ValueError("message can't be blank")
             updated["message"] = message
         if run_at is not None:
             updated["schedule"] = {
@@ -803,11 +810,17 @@ def update_reminder(
 
         _build_trigger(schedule, tz)  # raises ValueError before any change
 
+        previous = reminders[index]
         reminders[index] = updated
         _write_reminders_file(reminders)
 
         if updated.get("enabled", True):
-            _register_job(scheduler, agent, updated, tz)  # replace_existing
+            try:
+                _register_job(scheduler, agent, updated, tz)  # replace_existing
+            except Exception:
+                reminders[index] = previous  # or it would come back broken after a restart
+                _write_reminders_file(reminders)
+                raise
         elif scheduler.get_job(reminder_id) is not None:
             scheduler.remove_job(reminder_id)
 

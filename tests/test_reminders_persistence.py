@@ -218,3 +218,32 @@ def test_remove_requires_exact_id(tmp_reminders_file, scheduler):
     assert reminders.remove_reminder(scheduler, created["id"])["status"] == "removed"
     assert _saved(tmp_reminders_file) == []
     assert scheduler.get_job(created["id"]) is None
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"message": ""},
+        {"message": " "},
+        {"message": " ", "enabled": False},
+        {"run_at": "9999-12-31T23:59"},
+        {"run_at": "9999-12-31T23:59+00:00"},
+    ],
+)
+def test_refused_update_saves_nothing(tmp_reminders_file, scheduler, change):
+    """It used to be saved anyway, and was broken after the next restart."""
+    added = reminders.add_reminder(scheduler, MagicMock(), message="stretch", hour=8, minute=0)
+    before = _saved(tmp_reminders_file)
+    with pytest.raises(ValueError):
+        reminders.update_reminder(scheduler, MagicMock(), added["id"], **change)
+    assert _saved(tmp_reminders_file) == before
+    assert scheduler.get_job(added["id"]) is not None
+
+
+def test_update_the_scheduler_refuses_is_undone(tmp_reminders_file, scheduler, monkeypatch):
+    added = reminders.add_reminder(scheduler, MagicMock(), message="stretch", hour=8, minute=0)
+    before = _saved(tmp_reminders_file)
+    monkeypatch.setattr(reminders, "_register_job", MagicMock(side_effect=RuntimeError("no")))
+    with pytest.raises(RuntimeError):
+        reminders.update_reminder(scheduler, MagicMock(), added["id"], hour=9)
+    assert _saved(tmp_reminders_file) == before
