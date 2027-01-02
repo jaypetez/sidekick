@@ -202,3 +202,43 @@ def test_missing_api_key_exits(env, monkeypatch):
     monkeypatch.delenv("CHRONARY_API_KEY")
     with pytest.raises(SystemExit):
         _run(["status"], MagicMock())
+
+
+def _gone(*_args, **_kwargs):
+    from chronary import NotFoundError
+
+    raise NotFoundError("Webhook not found", response=MagicMock(status_code=404))
+
+
+@pytest.mark.parametrize(
+    ("owner", "code", "kept"), [("wh_1", 0, False), ("wh_2", 1, True), (None, 1, True)]
+)
+def test_delete_cleans_up_after_a_webhook_that_is_already_gone(
+    env, monkeypatch, capsys, owner, code, kept
+):
+    """Only its own secret: a 404 can also mean a mistyped id."""
+    from sidekick.webhooks import secret_file_path, secret_owner_path
+
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_1")
+    secret_file_path().write_text("whsec_abc")
+    if owner:
+        secret_owner_path().write_text(owner)
+    client = MagicMock()
+    client.webhooks.delete.side_effect = _gone
+
+    assert _run(["delete"], client) == code
+    assert secret_file_path().exists() is kept
+    out = capsys.readouterr().out
+    assert "whsec_abc" not in out
+    # Never advise to remove the secret of another, live webhook.
+    assert ("remove" in out and "yourself" in out) is (owner is None)
+
+
+@pytest.mark.parametrize("command", ["status", "test"])
+def test_missing_webhook_is_reported_without_a_traceback(env, monkeypatch, capsys, command):
+    monkeypatch.setenv("CHRONARY_WEBHOOK_ID", "wh_1")
+    client = MagicMock()
+    client.webhooks.get.side_effect = client.webhooks.send_test.side_effect = _gone
+
+    assert _run([command], client) == 1
+    assert "not found" in capsys.readouterr().err

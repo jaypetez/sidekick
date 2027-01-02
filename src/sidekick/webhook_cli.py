@@ -27,7 +27,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urlparse
 
-from chronary import ChronaryError
+from chronary import ChronaryError, NotFoundError
 from dotenv import load_dotenv
 
 from . import runtime_config
@@ -173,11 +173,24 @@ def cmd_test(
 
 def cmd_delete(client: Any, _args: argparse.Namespace) -> int:
     webhook_id = _require_env("CHRONARY_WEBHOOK_ID")
-    client.webhooks.delete(webhook_id)
     try:
         owner = secret_owner_path().read_text(encoding="utf-8").strip()
     except OSError:
         owner = ""  # registered by a version that didn't note it
+    try:
+        client.webhooks.delete(webhook_id)
+    except NotFoundError:
+        print(f"Chronary has no webhook {webhook_id}.")
+        if owner != webhook_id:
+            # Maybe just a mistyped id: the secret of a live webhook can't be
+            # fetched again, so keep it.
+            print("Nothing was deleted. Check CHRONARY_WEBHOOK_ID and CHRONARY_API_KEY.")
+            if owner:
+                print(f"The stored signing secret belongs to webhook {owner}; keep it.")
+                print(f"If .env still has the old id, set CHRONARY_WEBHOOK_ID={owner}")
+            elif secret_file_path().exists():
+                print(f"If the webhook is gone for good, remove {secret_file_path()} yourself.")
+            return 1
     if owner and owner != webhook_id:
         # `register --force` replaced the secret; the old webhook's is gone already.
         print(f"Deleted webhook {webhook_id}.")
@@ -186,7 +199,7 @@ def cmd_delete(client: Any, _args: argparse.Namespace) -> int:
         return 0
     secret_file_path().unlink(missing_ok=True)
     secret_owner_path().unlink(missing_ok=True)
-    print(f"Deleted webhook {webhook_id} and its stored signing secret.")
+    print(f"Webhook {webhook_id} and its stored signing secret are deleted.")
     print("Remove CHRONARY_WEBHOOK_ID (and CHRONARY_WEBHOOK_SECRET, if you set it) from .env")
     print("and set PRE_EVENT_SOURCE=poll so the 5-minute check takes over again.")
     return 0
@@ -220,7 +233,13 @@ def main(argv: Sequence[str] | None = None, *, client_factory: ClientFactory | N
     load_dotenv()
     args = build_parser().parse_args(argv)
     client = (client_factory or _default_client)(_require_env("CHRONARY_API_KEY"))
-    return COMMANDS[args.command](client, args)
+    try:
+        return COMMANDS[args.command](client, args)
+    except ChronaryError as exc:
+        print(f"Chronary refused the request: {exc}", file=sys.stderr)
+        if isinstance(exc, NotFoundError):
+            print("Check the ids and CHRONARY_API_KEY in your .env.", file=sys.stderr)
+        return 1
 
 
 def entrypoint() -> None:
