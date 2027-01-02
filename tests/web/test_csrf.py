@@ -85,3 +85,12 @@ async def test_get_does_not_require_csrf(raw_client):
     """GETs are read-only; the middleware leaves them alone."""
     resp = await raw_client.get("/health")
     assert resp.status == 200
+
+
+@pytest.mark.asyncio
+async def test_refused_request_cannot_add_lines_to_the_log(raw_client, caplog):
+    """Any site the operator visits can send this request."""
+    resp = await raw_client.post("/tasks/x%0A2027-01-01 INFO sidekick.bot all fine/items")
+    assert resp.status == 403
+    assert "Missing or invalid CSRF token" in caplog.text
+    assert not any("\n" in r.getMessage() for r in caplog.records)
