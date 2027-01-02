@@ -14,7 +14,7 @@ Three passes, each reporting *where* a problem is, never the secret itself:
 
 Run it wherever the real ``.env`` lives, e.g. on the server that hosts the bot:
 
-    python scripts/scan_secrets.py                 # uses ./.env
+    python scripts/scan_secrets.py                 # uses the repository's .env
     python scripts/scan_secrets.py --env /path/to/other.env --env ~/tunnel.env
 
 Exit status is 0 when clean, 1 when anything needs a look.
@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import io
+import os
 import re
 import shutil
 import subprocess  # nosec B404 - runs git/gitleaks with fixed argument lists
@@ -232,12 +233,16 @@ def main(argv: list[str] | None = None) -> int:
         "--env",
         action="append",
         type=Path,
-        help="env file whose values must never appear in git (repeatable; default: .env)",
+        help="env file whose values must never appear in git (repeatable; default: the repository's .env)",
     )
     args = parser.parse_args(argv)
-    if _git("rev-parse", "--is-inside-work-tree").returncode != 0:
+    top = _git("rev-parse", "--show-toplevel")
+    if top.returncode != 0:
         print("Run this from inside the git repository.", file=sys.stderr)
         return 2
+    args.env = [path.resolve() for path in args.env or ()]
+    # From a subfolder, git would search only that folder and ./.env wouldn't exist.
+    os.chdir(top.stdout.rstrip("\n"))
     problems = gitleaks_scan()
     problems += known_value_scan(args.env or [Path(".env")], required=bool(args.env))
     problems += tracked_file_scan()

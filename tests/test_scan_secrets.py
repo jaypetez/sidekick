@@ -148,3 +148,24 @@ def test_unclosed_quote_with_many_escapes_is_parsed_quickly(tmp_path):
     )
     # A separate process, because a runaway regex can't be interrupted in this one.
     subprocess.run([sys.executable, "-c", code, str(SCRIPT), str(env_file)], check=True, timeout=20)
+
+
+@pytest.mark.parametrize("env_arg", [[], ["--env", "../.env"]])
+def test_whole_repository_is_checked_from_a_subfolder(
+    scanner, tmp_path, monkeypatch, capsys, env_arg
+):
+    monkeypatch.setattr(scanner, "gitleaks_scan", lambda: 0)
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "a.md").write_text(f"token {FAKE}\n", encoding="utf-8")
+    (tmp_path / "runtime.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    (tmp_path / ".env").write_text(f"NAME={FAKE}\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path / "scripts")
+
+    assert scanner.main(env_arg) == 1
+
+    out = capsys.readouterr().out
+    assert "docs/a.md" in out
+    assert "SHOULD NOT BE COMMITTED: runtime.json" in out
