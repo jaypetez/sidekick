@@ -26,7 +26,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from .. import runtime_config, timefmt
-from .base import CalendarProvider, RecurringEventError
+from .base import CalendarInputError, CalendarProvider, RecurringEventError
 
 logger = logging.getLogger(__name__)
 
@@ -77,13 +77,22 @@ def _normalize_event_datetime(value: str, default_tz: str) -> str:
     * parse anything with a ``T``, attach ``default_tz`` if the value is
       naive, and re-emit as ``Z``-suffix UTC.
     """
-    if "T" not in value:
-        return f"{date.fromisoformat(value).isoformat()}T00:00:00Z"
-    # ``fromisoformat`` accepts ``Z`` natively on 3.11+.
-    parsed = datetime.fromisoformat(value)
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=ZoneInfo(default_tz))
-    return _to_utc_z(parsed)
+    try:
+        if "T" not in value:
+            return f"{date.fromisoformat(value).isoformat()}T00:00:00Z"
+        # ``fromisoformat`` accepts ``Z`` natively on 3.11+.
+        parsed = datetime.fromisoformat(value)
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=ZoneInfo(default_tz))
+        return _to_utc_z(parsed)
+    except (ValueError, OverflowError) as exc:
+        raise _bad_date(value) from exc
+
+
+def _bad_date(value: str) -> CalendarInputError:
+    return CalendarInputError(
+        f"not a valid date or time: {value!r} (use YYYY-MM-DD or YYYY-MM-DDTHH:MM)"
+    )
 
 
 class ChronaryProvider(CalendarProvider):
@@ -310,7 +319,7 @@ class ChronaryProvider(CalendarProvider):
             if was_all_day and as_listed:
                 return True  # our own form for all-day events, sent back to us
             if len(times) == 1 and was_all_day != all_day:
-                raise ValueError(
+                raise CalendarInputError(
                     "give both start_datetime and end_datetime to switch an event between "
                     "all-day and timed"
                 )
@@ -500,7 +509,7 @@ def _are_dates(times: list[str]) -> bool:
     """True if all of these are plain dates, False if all are date-times."""
     dates = "T" not in times[0]
     if any(("T" not in t) != dates for t in times):
-        raise ValueError(
+        raise CalendarInputError(
             "start_datetime and end_datetime must both be dates (all-day) or both "
             "be date-times (timed)"
         )
@@ -518,8 +527,11 @@ def _parse_date(value: str) -> date:
 
 def _local_date(value: str, tz: ZoneInfo) -> date:
     """The local date of an ISO date or datetime given by the user."""
-    dt = datetime.fromisoformat(value)
-    return (dt.astimezone(tz) if dt.tzinfo is not None else dt).date()
+    try:
+        dt = datetime.fromisoformat(value)
+        return (dt.astimezone(tz) if dt.tzinfo is not None else dt).date()
+    except (ValueError, OverflowError) as exc:
+        raise _bad_date(value) from exc
 
 
 def _is_all_day_value(value: str) -> bool:

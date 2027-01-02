@@ -22,6 +22,7 @@ from ... import runtime_config, timefmt
 from ...calendar.base import RecurringEventError
 from ...calendar.chronary import MAX_EVENTS
 from ...logging_setup import redact_error
+from ...services import calendar as calendar_service
 from ..helpers import read_form, run_sync
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,17 @@ def _provider(request: web.Request) -> Any:
     if provider is None:
         raise web.HTTPServiceUnavailable(reason="calendar provider not ready")
     return provider
+
+
+def _failure(exc: Exception, what: str, *, existing_event: bool) -> web.HTTPException:
+    """The reply to a change that failed: the caller's mistake, or the calendar's."""
+    status = calendar_service.rejection_status(exc, existing_event=existing_event)
+    if status is None:
+        logger.error("%s failed", what, exc_info=exc)
+        return web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}")
+    if status == 404:
+        return web.HTTPNotFound(text=redact_error(exc))
+    return web.HTTPBadRequest(text=redact_error(exc))
 
 
 @aiohttp_jinja2.template("calendar/list.html")
@@ -100,8 +112,7 @@ async def create(request: web.Request) -> web.Response:
     try:
         await run_sync(provider.create_event, args)
     except Exception as exc:
-        logger.exception("create_event failed")
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
+        raise _failure(exc, "create_event", existing_event=False) from exc
     raise web.HTTPSeeOther(location="/events")
 
 
@@ -126,8 +137,7 @@ async def update(request: web.Request) -> web.Response:
     except RecurringEventError as exc:
         raise web.HTTPConflict(text=str(exc)) from exc
     except Exception as exc:
-        logger.exception("update_event failed for id %s", event_id)
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
+        raise _failure(exc, "update_event", existing_event=True) from exc
     raise web.HTTPSeeOther(location="/events")
 
 
@@ -146,6 +156,5 @@ async def delete(request: web.Request) -> web.Response:
     except RecurringEventError as exc:
         raise web.HTTPConflict(text=str(exc)) from exc
     except Exception as exc:
-        logger.exception("delete_event failed for id %s", event_id)
-        raise web.HTTPBadGateway(reason=f"calendar provider error: {redact_error(exc)}") from exc
+        raise _failure(exc, "delete_event", existing_event=True) from exc
     raise web.HTTPSeeOther(location="/events")

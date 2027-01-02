@@ -7,7 +7,7 @@ from unittest.mock import MagicMock
 import pytest
 import pytest_asyncio
 
-from sidekick.calendar.base import RecurringEventError
+from sidekick.calendar.base import CalendarInputError, RecurringEventError
 from sidekick.calendar.chronary import MAX_EVENTS
 from sidekick.web import make_app
 
@@ -297,3 +297,23 @@ async def test_edit_form_can_change_a_whole_series(cal_client, calendar_provider
     calendar_provider.update_event.assert_called_once_with(
         {"event_id": "evt_1", "summary": "x", "whole_series": True}
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("make_error", "status"),
+    [(lambda: CalendarInputError("bad date"), 400), (lambda: ValueError("unreadable"), 502)],
+)
+async def test_form_failure_says_whose_fault_it_was(
+    cal_client, calendar_provider, make_error, status
+):
+    times = {"start_datetime": "2027-05-25T09:00", "end_datetime": "2027-05-25T10:00"}
+    for method in ("create_event", "update_event", "delete_event"):
+        getattr(calendar_provider, method).side_effect = make_error()
+    for path, data in (
+        ("/events", {"summary": "x", **times}),
+        ("/events/evt_1", times),
+        ("/events/evt_1/delete", {}),
+    ):
+        resp = await cal_client.post(path, data=data, allow_redirects=False)
+        assert resp.status == status, path

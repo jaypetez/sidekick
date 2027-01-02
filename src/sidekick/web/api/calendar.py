@@ -23,6 +23,16 @@ def _provider(request: web.Request) -> Any:
     return provider
 
 
+def _failure(exc: Exception, what: str, *, existing_event: bool) -> web.Response:
+    """The reply to a change that failed: the caller's mistake, or the calendar's."""
+    status = calendar_service.rejection_status(exc, existing_event=existing_event)
+    if status is None:
+        logger.error("%s failed", what, exc_info=exc)
+        return error("provider_error", redact_error(exc), status=502)
+    code = "not_found" if status == 404 else "invalid_field"
+    return error(code, redact_error(exc), status=status)
+
+
 async def index(request: web.Request) -> web.Response:
     provider = _provider(request)
     try:
@@ -63,8 +73,7 @@ async def create(request: web.Request) -> web.Response:
             location=(str(body.get("location") or "").strip() or None),
         )
     except Exception as exc:
-        logger.exception("create_event failed")
-        return error("provider_error", redact_error(exc), status=502)
+        return _failure(exc, "create_event", existing_event=False)
     return ok(result, status=201)
 
 
@@ -94,8 +103,7 @@ async def update(request: web.Request) -> web.Response:
     except RecurringEventError as exc:
         return error("recurring_event", str(exc), status=409)
     except Exception as exc:
-        logger.exception("update_event failed for %s", event_id)
-        return error("provider_error", redact_error(exc), status=502)
+        return _failure(exc, "update_event", existing_event=True)
     return ok(result)
 
 
@@ -112,6 +120,5 @@ async def delete(request: web.Request) -> web.Response:
     except RecurringEventError as exc:
         return error("recurring_event", str(exc), status=409)
     except Exception as exc:
-        logger.exception("delete_event failed for %s", event_id)
-        return error("provider_error", redact_error(exc), status=502)
+        return _failure(exc, "delete_event", existing_event=True)
     return ok(result)

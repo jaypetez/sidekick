@@ -13,6 +13,14 @@ from abc import ABC, abstractmethod
 from typing import Any
 
 
+class CalendarInputError(ValueError):
+    """The dates or times given for an event can't be used.
+
+    Only for what the caller can correct. A plain ``ValueError`` can also come
+    from an unreadable reply of the calendar service.
+    """
+
+
 class RecurringEventError(ValueError):
     """A change was refused because it would hit a whole recurring series.
 
