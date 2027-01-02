@@ -207,8 +207,9 @@ async def test_login_throttled_after_repeated_failures(login_client):
 
 @pytest.mark.asyncio
 async def test_successful_login_not_throttled(login_client):
-    csrf = await _login_csrf(login_client)
     for _ in range(12):
+        login_client.session.cookie_jar.clear()
+        csrf = await _login_csrf(login_client)
         resp = await login_client.post(
             "/login", data={"_csrf": csrf, "token": TOKEN}, allow_redirects=False
         )

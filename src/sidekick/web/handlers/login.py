@@ -27,6 +27,7 @@ from aiohttp import web
 from aiohttp_session import get_session
 
 from ...ratelimit import RateLimiter
+from .. import csrf
 from ..auth import (
     clear_session_authentication,
     constant_time_equals,
@@ -132,6 +133,8 @@ async def submit(request: web.Request) -> web.Response:
         return response
 
     session = await get_session(request)
+    # A token from before the login must not work after it.
+    session.pop(csrf.SESSION_KEY, None)
     mark_session_authenticated(session)
     raise web.HTTPSeeOther(location=next_url)
 

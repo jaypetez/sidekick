@@ -311,3 +311,33 @@ async def test_unreadable_request_is_refused_without_a_server_error(auth_client,
     writer.close()
 
     assert status in (400, 401, 403)
+
+
+@pytest.mark.asyncio
+async def test_login_replaces_the_csrf_token(auth_client):
+    """One from before the login must not work for the signed-in session."""
+    before = await _csrf(auth_client)
+    await auth_client.post("/login", data={"_csrf": before, "token": "s3cret-token"})
+
+    page = await (await auth_client.get("/")).text()
+    assert before not in page
+    for token, status in ((before, 403), (await _session_csrf(auth_client), 201)):
+        resp = await auth_client.post(
+            "/api/tasks/chores/items", json={"title": "x"}, headers={"X-CSRF-Token": token}
+        )
+        assert resp.status == status
+
+
+@pytest.mark.asyncio
+async def test_second_login_tab_is_sent_to_the_dashboard(auth_client):
+    token = await _csrf(auth_client)  # both tabs show the same form
+    form = {"_csrf": token, "token": "s3cret-token"}
+    for _tab in range(2):
+        resp = await auth_client.post("/login", data=form, allow_redirects=False)
+        assert resp.status == 303
+    resp = await auth_client.post("/logout", data={"_csrf": token}, allow_redirects=False)
+    assert resp.status == 403
+
+
+async def _session_csrf(client):
+    return (await (await client.get("/_csrf")).json())["csrf"]
