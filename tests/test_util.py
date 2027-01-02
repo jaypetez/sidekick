@@ -61,3 +61,33 @@ def test_web_bind_treats_blank_as_unset(monkeypatch, blank):
     monkeypatch.setenv("SIDEKICK_WEB_HOST", blank)
     monkeypatch.setenv("SIDEKICK_WEB_PORT", blank)
     assert util.web_bind() == ("127.0.0.1", 8080)
+
+
+@pytest.mark.parametrize("variable", ["HTTP_PROXY", "ALL_PROXY"])
+@pytest.mark.parametrize(
+    ("url", "proxied"),
+    [
+        ("http://127.0.0.1:8080", False),
+        ("http://localhost:11434", False),
+        ("http://[::1]:8080", False),
+        ("http://ollama.example:11434", True),
+    ],
+)
+def test_requests_to_this_machine_skip_the_proxy(monkeypatch, variable, url, proxied):
+    """The CLI sends the dashboard token, and Ollama gets the whole prompt."""
+    import httpx
+
+    from sidekick.cli.client import ApiClient
+    from sidekick.llm.ollama import OllamaClient
+
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    monkeypatch.setenv(variable, "http://proxy.example:3128")
+
+    for client in (
+        ApiClient(base_url=url, token="t")._client,
+        OllamaClient(base_url=url)._get_client()._client,
+    ):
+        direct = client._transport_for_url(httpx.URL(url)) is client._transport
+        assert direct is not proxied

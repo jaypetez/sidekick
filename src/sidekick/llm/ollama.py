@@ -29,6 +29,7 @@ from urllib.parse import unquote, urlsplit
 
 from .. import runtime_config
 from ..logging_setup import mask_url_credentials
+from ..util import loopback_mounts
 from .base import LLMClient, LLMConfigError
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,7 @@ class OllamaClient(LLMClient):
                     host=self._base_url,
                     auth=_url_login(self._base_url),
                     timeout=httpx.Timeout(REPLY_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS),
+                    mounts=loopback_mounts(),
                 )
             except (ValueError, httpx.InvalidURL):
                 # Not chained: a URL parsing error can quote part of a password.

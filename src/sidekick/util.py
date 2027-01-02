@@ -21,6 +21,15 @@ def is_loopback_host(host: str) -> bool:
     return host.strip().lower() in LOOPBACK_HOSTS
 
 
+def loopback_mounts() -> dict[str, None]:
+    """httpx ``mounts`` that keep requests to this machine away from a proxy.
+
+    httpx applies ``HTTP_PROXY`` to loopback addresses too, unless ``NO_PROXY``
+    lists them. ``None`` means the client's own, direct connection.
+    """
+    return {f"all://[{h}]" if ":" in h else f"all://{h}": None for h in LOOPBACK_HOSTS}
+
+
 def web_auth_token() -> str | None:
     """The dashboard bearer token, or ``None`` when auth is disabled."""
     return os.getenv("SIDEKICK_WEB_AUTH_TOKEN", "").strip() or None
