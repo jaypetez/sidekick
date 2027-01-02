@@ -505,7 +505,6 @@ class SidekickAgent:
             system=system,
             messages=messages,
             tools=self.tools_for_turn(),
-            max_tokens=1024,
         )
 
     async def _run_tools(self, response: Any) -> list[dict[str, Any]]:

@@ -127,7 +127,7 @@ async def test_process_message_mcp_empty_content_emits_no_result():
     llm = MagicMock()
     captured: list[list[dict]] = []
 
-    async def fake_chat(*, system, messages, tools, max_tokens):
+    async def fake_chat(*, system, messages, tools):
         captured.append([dict(m) for m in messages])
         if len(captured) == 1:
             return _tool_use_response("list_events", {})
@@ -160,7 +160,7 @@ async def test_bad_request_caused_by_history_drops_it_and_answers():
     """Corrupt or overlong history: the turn works without it, so only then drop it."""
     sent: list[list[dict]] = []
 
-    async def chat(*, system, messages, tools, max_tokens):
+    async def chat(*, system, messages, tools):
         sent.append(list(messages))
         if messages[0]["content"] == "prior":
             raise _bad_request("prompt is too long")
@@ -187,7 +187,7 @@ async def test_model_is_told_when_earlier_turns_were_dropped():
     """ "Yes, the first one" without its context must not be guessed at."""
     systems: list[str] = []
 
-    async def chat(*, system, messages, tools, max_tokens):
+    async def chat(*, system, messages, tools):
         systems.append(system)
         if messages[0]["content"] == "prior":
             raise _bad_request("prompt is too long")
@@ -225,7 +225,7 @@ async def test_bad_request_mid_turn_does_not_rerun_tools():
     """History that only becomes too long after a tool result: retry the call, not the tool."""
     sent: list[list[dict]] = []
 
-    async def chat(*, system, messages, tools, max_tokens):
+    async def chat(*, system, messages, tools):
         sent.append(list(messages))
         if len(sent) == 1:
             return _tool_use_response("add_task", {"title": "milk"})
@@ -448,7 +448,7 @@ async def test_mcp_tool_failure_becomes_tool_result_with_is_error():
     llm = MagicMock()
     captured_messages: list[list[dict]] = []
 
-    async def fake_chat(*, system, messages, tools, max_tokens):
+    async def fake_chat(*, system, messages, tools):
         captured_messages.append([dict(m) for m in messages])
         if len(captured_messages) == 1:
             return _tool_use_response("list_events", {})
@@ -480,7 +480,7 @@ async def test_local_reminder_tool_failure_becomes_tool_result_with_is_error():
     llm = MagicMock()
     captured_messages: list[list[dict]] = []
 
-    async def fake_chat(*, system, messages, tools, max_tokens):
+    async def fake_chat(*, system, messages, tools):
         captured_messages.append([dict(m) for m in messages])
         if len(captured_messages) == 1:
             return _tool_use_response("list_reminders", {})
